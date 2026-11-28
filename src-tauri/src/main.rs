@@ -10,11 +10,14 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use broqr_core::{
-    check_printer, prepare_file, prepare_rgba, print_label, LabelLayout, NetworkOptions,
-    PreparedLabel, PrintOutcome, PrinterAddress, PrinterCheck,
+    check_printer, prepare_bytes, prepare_file, prepare_rgba, print_label, LabelLayout,
+    NetworkOptions, PreparedLabel, PrintOutcome, PrinterAddress, PrinterCheck, MAX_INPUT_BYTES,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{
+    ipc::{InvokeBody, Request},
+    AppHandle, Manager, State,
+};
 
 type CommandResult<T> = Result<T, String>;
 
@@ -130,6 +133,43 @@ async fn load_image(state: State<'_, Arc<AppState>>, path: String) -> CommandRes
 }
 
 #[tauri::command]
+async fn load_image_bytes(
+    state: State<'_, Arc<AppState>>,
+    request: Request<'_>,
+) -> CommandResult<LabelPreview> {
+    ensure_not_printing(&state)?;
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) if bytes.len() as u64 <= MAX_INPUT_BYTES => bytes.clone(),
+        InvokeBody::Raw(_) => return Err("The image is too large. The limit is 32 MiB.".into()),
+        _ => return Err("Expected image file bytes.".into()),
+    };
+    let state = Arc::clone(state.inner());
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        let label = prepare_bytes(&bytes).map_err(|e| e.to_string())?;
+        cache_label(&state, id, "Dropped image".into(), label)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn load_browser_image(
+    state: State<'_, Arc<AppState>>,
+    source: String,
+) -> CommandResult<LabelPreview> {
+    ensure_not_printing(&state)?;
+    let state = Arc::clone(state.inner());
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        let label = broqr_input::prepare_browser_image(&source)?;
+        cache_label(&state, id, "Browser image".into(), label)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn paste_image(state: State<'_, Arc<AppState>>) -> CommandResult<LabelPreview> {
     ensure_not_printing(&state)?;
     let state = Arc::clone(state.inner());
@@ -215,6 +255,8 @@ fn main() {
             load_settings,
             save_settings,
             load_image,
+            load_image_bytes,
+            load_browser_image,
             paste_image,
             test_printer,
             print_image

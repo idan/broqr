@@ -5,9 +5,9 @@
 A small Tauri + Rust desktop app for printing images directly to a **Brother
 QL-810W over Wi-Fi**, using **62 mm (2.4″) continuous black-on-white tape**.
 
-Drop, choose, or paste an image; preview it; print one label and automatically cut
-it. No system print dialog, printer driver, Python runtime, cloud service, or QR
-decoding is involved.
+Drag an image directly from your browser, drop a saved file, choose, or paste;
+preview it; print one label and automatically cut it. No system print dialog,
+printer driver, Python runtime, cloud upload, or QR decoding is involved.
 
 ![BroQR preview with a synthetic QR code and bottom text](docs/preview.png)
 
@@ -59,7 +59,8 @@ npm run desktop:dev
 In the app:
 
 1. Enter the printer's Wi-Fi IP address, then **Save** or **Test connection**.
-2. Drop an image into the window, **Choose image**, or **Paste image**.
+2. Drag the QR image directly from your browser into the window, drop a saved
+   image file, **Choose image**, or **Paste image**.
 3. Check the preview and estimated cut length.
 4. Click **Print label**.
 
@@ -68,7 +69,29 @@ text fields), and **Ctrl/⌘ Enter** to print.
 
 The printer address is saved in the platform's application configuration
 directory under `com.broqr.desktop/settings.json`. Images stay only in memory;
-the app does not retain copies or upload them.
+the app does not retain copies or upload them. Browser image URLs are fetched
+directly from their source, without sharing browser cookies or login state.
+
+### Dragging from a browser
+
+BroQR accepts image files, embedded `data:image/...` images, and HTTP(S) image
+URLs supplied by Chrome/Edge/Firefox/Safari drag data. When an image is wrapped
+in a link, the image's source is used instead of the surrounding page's URL.
+Dropped HTML is never displayed or executed. Dropping only loads the preview;
+it never prints automatically.
+
+A private `blob:` URL belongs to the source browser and cannot be downloaded by
+a different app unless the drag includes actual file bytes. An image that
+requires your browser's cookies may also fail to download. In either case,
+**Copy Image → Paste image** is the reliable fallback; BroQR does not inspect
+your browser profile or silently substitute clipboard content.
+
+Downloads have a 15-second timeout, a 32 MiB size limit (including responses
+without a Content-Length header), and a five-redirect limit. Credential-bearing
+URLs and HTTPS-to-HTTP redirects are refused. Signed URLs are not included in
+error messages or saved in settings. Browser files are passed to Rust as raw
+bytes, so file drops still work after disabling Tauri's file-only drag handler
+for HTML5/WebView2 drag-and-drop support on Windows.
 
 The computer and printer must be reachable on the same network, with raw TCP
 printing on port **9100** enabled. A DHCP reservation is recommended. An explicit
@@ -206,8 +229,10 @@ images next, keeping any original quiet-zone border intact.
 Tests cover sizing, bottom-content preservation, rotation, transparency,
 monochrome preview parity, golden raster commands/bit packing, a generated QR
 that remains decodable after scaling, mock TCP printer status/transfer behavior,
-and UI print/paste/error/concurrency behavior. They do **not** replace a real
-printer test on the QL-810W.
+and UI print/paste/error/concurrency behavior. Browser imports also have tests
+for drag formats, binary file IPC, data images, redirects, HTTP errors, download
+size limits, and credential/privacy handling. They do **not** replace a real
+printer or Windows/macOS drag-and-drop test.
 
 Supported file formats: PNG, JPEG, WebP, BMP, GIF, TIFF. Animated/multi-page
 formats use a single image; PDF/HEIC/SVG are not supported. Input limits are
@@ -221,6 +246,7 @@ src/                  TypeScript interface and UI tests
 src-tauri/            Native desktop commands, settings, clipboard, packaging
 crates/broqr-core/    Image preparation, Brother raster encoder, TCP/status
 crates/broqr-cli/     Standalone Rust CLI
+crates/broqr-input/   Bounded HTTP(S)/embedded browser image imports
 .github/workflows/   Cross-platform tests and installer builds
 ```
 

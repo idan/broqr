@@ -10,8 +10,8 @@ mod raster;
 mod status;
 
 pub use label::{
-    prepare_file, prepare_image, prepare_rgba, LabelLayout, PreparedLabel, DPI, FEED_MARGIN_DOTS,
-    MAX_INPUT_BYTES, MAX_INPUT_PIXELS, MAX_PRINT_ROWS, PRINTABLE_WIDTH,
+    prepare_bytes, prepare_file, prepare_image, prepare_rgba, LabelLayout, PreparedLabel, DPI,
+    FEED_MARGIN_DOTS, MAX_INPUT_BYTES, MAX_INPUT_PIXELS, MAX_PRINT_ROWS, PRINTABLE_WIDTH,
 };
 pub use network::{
     check_printer, print_label, NetworkOptions, PrintOutcome, PrinterAddress, PrinterCheck,

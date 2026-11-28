@@ -19,6 +19,8 @@ function backendMock(): Backend {
     saveSettings: vi.fn().mockResolvedValue(undefined),
     chooseImage: vi.fn().mockResolvedValue("/tmp/return-code.png"),
     loadImage: vi.fn().mockResolvedValue(preview),
+    loadImageBytes: vi.fn().mockResolvedValue(preview),
+    loadBrowserImage: vi.fn().mockResolvedValue({ ...preview, name: "Browser image" }),
     pasteImage: vi.fn().mockResolvedValue({ ...preview, id: 43, name: "Clipboard image" }),
     testPrinter: vi.fn().mockResolvedValue({ statusVerified: true, message: "Ready." }),
     printImage: vi.fn().mockResolvedValue({ confirmed: true, bytesSent: 123, message: "Completed." }),
@@ -166,6 +168,89 @@ describe("desktop app", () => {
     expect(root.querySelector<HTMLElement>("#rotation-note")!.hidden).toBe(false);
   });
 
+  function drop(data: Record<string, string> = {}, files: File[] = []) {
+    const transfer = {
+      files, types: [...Object.keys(data), ...(files.length ? ["Files"] : [])],
+      getData: (type: string) => data[type] ?? "", dropEffect: "none",
+    } as unknown as DataTransfer;
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: transfer });
+    root.dispatchEvent(event);
+    return event;
+  }
+
+  it("loads an image dragged from a browser, not the surrounding link, without printing", async () => {
+    const event = drop({
+      "text/html": '<a href="https://example.test/return"><img src="https://cdn.example.test/qr.png"></a>',
+      "text/uri-list": "https://example.test/return",
+    });
+    await idle();
+    expect(event.defaultPrevented).toBe(true);
+    expect(backend.loadBrowserImage).toHaveBeenCalledExactlyOnceWith("https://cdn.example.test/qr.png");
+    expect(text("image-name")).toBe("Browser image");
+    expect(backend.printImage).not.toHaveBeenCalled();
+    expect(backend.pasteImage).not.toHaveBeenCalled();
+  });
+
+  it("accepts embedded image data from a browser", async () => {
+    drop({ "text/html": '<img src="data:image/png;base64,AA==">' });
+    await idle();
+    expect(backend.loadBrowserImage).toHaveBeenCalledExactlyOnceWith("data:image/png;base64,AA==");
+  });
+
+  it("still loads saved files using bytes rather than inaccessible browser file paths", async () => {
+    const file = new File([new Uint8Array([1, 2, 3])], "qr.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([1, 2, 3]).buffer });
+    drop({}, [file]);
+    await idle();
+    expect(backend.loadImageBytes).toHaveBeenCalledExactlyOnceWith(new Uint8Array([1, 2, 3]), "qr.png");
+    expect(backend.loadImage).not.toHaveBeenCalled();
+    expect(backend.loadBrowserImage).not.toHaveBeenCalled();
+    expect(backend.printImage).not.toHaveBeenCalled();
+  });
+
+  it("shows a paste fallback for private blob URLs without reading an unrelated clipboard", async () => {
+    drop({ "text/uri-list": "blob:https://example.test/private" });
+    await idle();
+    expect(text("status-text")).toContain("Paste image");
+    expect(backend.loadBrowserImage).not.toHaveBeenCalled();
+    expect(backend.pasteImage).not.toHaveBeenCalled();
+  });
+
+  it("reports an authenticated image download failure and preserves the previous preview", async () => {
+    await app.receivePaths(["qr.png"]);
+    vi.mocked(backend.loadBrowserImage).mockRejectedValue("Website requires login. Use Copy Image → Paste image.");
+    drop({ "text/uri-list": "https://example.test/private.png" });
+    await idle();
+    expect(text("status-text")).toContain("requires login");
+    expect(text("image-name")).toBe(preview.name);
+    expect(backend.printImage).not.toHaveBeenCalled();
+  });
+
+  it("blocks duplicate drops while a browser image is being loaded", async () => {
+    let finish!: (result: LabelPreview) => void;
+    vi.mocked(backend.loadBrowserImage).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    drop({ "text/uri-list": "https://example.test/one.png" });
+    drop({ "text/uri-list": "https://example.test/two.png" });
+    expect(backend.loadBrowserImage).toHaveBeenCalledExactlyOnceWith("https://example.test/one.png");
+    finish(preview);
+    await idle();
+  });
+
+  it("accepts and cancels drag hover without navigating the webview", () => {
+    const transfer = { types: ["text/html"], dropEffect: "none" } as unknown as DataTransfer;
+    for (const type of ["dragenter", "dragover"]) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "dataTransfer", { value: transfer });
+      root.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(transfer.dropEffect).toBe("copy");
+    expect(root.querySelector<HTMLElement>("#drop-overlay")!.hidden).toBe(false);
+    root.dispatchEvent(new Event("dragleave", { bubbles: true }));
+    expect(root.querySelector<HTMLElement>("#drop-overlay")!.hidden).toBe(true);
+  });
+
   it("does not invoke native functionality in browser-preview mode", async () => {
     app.dispose();
     backend = backendMock();
@@ -173,6 +258,9 @@ describe("desktop app", () => {
     await app.ready;
     button("choose-button").click();
     await app.receivePaths(["image.png"]);
+    drop({ "text/uri-list": "https://example.test/qr.png" });
+    expect(backend.loadBrowserImage).not.toHaveBeenCalled();
+    expect(backend.loadImageBytes).not.toHaveBeenCalled();
     expect(backend.loadSettings).not.toHaveBeenCalled();
     expect(backend.loadImage).not.toHaveBeenCalled();
     expect(backend.chooseImage).not.toHaveBeenCalled();

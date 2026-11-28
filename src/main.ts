@@ -1,29 +1,12 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { createApp } from "./app";
 import { nativeBackend } from "./backend";
 import "./style.css";
 
 const root = document.querySelector<HTMLElement>("#app");
 if (!root) throw new Error("Missing app root.");
-const desktop = isTauri();
-const app = createApp(root, nativeBackend, desktop);
-let unlisten: (() => void) | undefined;
-let disposed = false;
+const app = createApp(root, nativeBackend, isTauri());
 
-if (desktop) {
-  void getCurrentWebview().onDragDropEvent((event) => {
-    if (event.payload.type === "enter" || event.payload.type === "over") app.setDropActive(true);
-    else app.setDropActive(false);
-    if (event.payload.type === "drop") void app.receivePaths(event.payload.paths);
-  }).then((remove) => {
-    if (disposed) remove();
-    else unlisten = remove;
-  });
-}
-
-window.addEventListener("beforeunload", () => {
-  disposed = true;
-  unlisten?.();
-  app.dispose();
-});
+// HTML5 drop events handle browser images and files. The native Tauri file
+// handler is disabled in tauri.conf.json so WebView2 can deliver those events.
+window.addEventListener("beforeunload", () => app.dispose());

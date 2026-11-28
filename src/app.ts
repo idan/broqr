@@ -1,4 +1,5 @@
 import type { Backend, LabelPreview } from "./backend";
+import { canDrop, captureDrop, MAX_FILE_BYTES } from "./drop";
 
 type Tone = "info" | "success" | "warning" | "error";
 
@@ -33,13 +34,13 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
           <div id="drop-zone" class="drop-zone">
             <div id="empty-state" class="empty-state">
               <span class="drop-icon">${qrIcon}</span>
-              <h3>Drop an image here</h3>
+              <h3>Drop a file or browser image</h3>
               <p>QR code, extra text, white border.<br />Everything stays in the picture.</p>
               <span class="file-types">PNG · JPG · WEBP · BMP · GIF · TIFF</span>
             </div>
             <div id="preview-state" class="preview-state" hidden>
               <span class="preview-caption">EXACT PRINT ARTWORK</span>
-              <img id="label-preview" alt="Black-and-white preview of the image that will be printed" />
+              <img id="label-preview" draggable="false" alt="Black-and-white preview of the image that will be printed" />
             </div>
             <div id="drop-overlay" class="drop-overlay" hidden>Drop to replace the image</div>
           </div>
@@ -69,7 +70,7 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
           <button id="print-button" class="button button-primary" type="button">Print label<span class="print-arrow">↗</span></button>
         </div>
       </section>
-      <footer><span>Local images. Direct printing. Nothing uploaded.</span><span>300 dpi · 62 mm continuous tape</span></footer>
+      <footer><span>Direct printing. No cloud uploads.</span><span>300 dpi · 62 mm continuous tape</span></footer>
       <p class="hardware-note">BroQR adds no page-layout padding. Existing image borders stay intact; the printer still needs its physical side and feed margins. Black-on-white tape only.</p>
     </main>
   `;
@@ -89,6 +90,7 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
   let busy = desktop;
   let busyLabel = "Starting…";
   let disposed = false;
+  let dragDepth = 0;
   let message = desktop ? "Loading your printer settings…" : "Printing is available in the desktop app.";
   let tone: Tone = "info";
 
@@ -134,9 +136,31 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
     setStatus("Image ready. The preview is exactly what will be printed.", "success");
   }
 
+  function setDropActive(active: boolean) {
+    if (disposed) return;
+    el("drop-overlay").hidden = !active || busy || !desktop;
+    el("drop-zone").classList.toggle("is-dragging", active && !busy && desktop);
+  }
+
+  function receiveDrop(transfer: DataTransfer | null) {
+    return perform("Loading dropped image…", async () => {
+      // Capture strings/File objects before the drop callback returns.
+      const source = captureDrop(transfer);
+      if (source.kind === "file") {
+        const bytes = new Uint8Array(await source.file.arrayBuffer());
+        if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("The image is too large. The limit is 32 MiB.");
+        acceptLabel(await backend.loadImageBytes(bytes, source.file.name));
+      } else {
+        acceptLabel(await backend.loadBrowserImage(source.url));
+      }
+    });
+  }
+
   async function perform(activity: string, action: () => Promise<void>) {
     if (!desktop || busy || disposed) return;
     busy = true;
+    dragDepth = 0;
+    setDropActive(false);
     busyLabel = activity;
     setStatus(activity);
     render();
@@ -190,8 +214,32 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
   listen(el("choose-button"), "click", () => { void choose(); });
   listen(el("paste-button"), "click", () => { void paste(); });
   listen(printButton, "click", () => { void print(); });
-  listen(root, "dragover", (event) => event.preventDefault());
-  listen(root, "drop", (event) => event.preventDefault());
+  // Guard the whole document, including window margins, against default drop
+  // navigation. Use standard HTML events for both external files and browsers.
+  listen(document, "dragenter", (event) => {
+    event.preventDefault();
+    if (desktop && !busy && canDrop((event as DragEvent).dataTransfer)) {
+      dragDepth += 1;
+      setDropActive(true);
+    }
+  });
+  listen(document, "dragover", (event) => {
+    event.preventDefault();
+    const transfer = (event as DragEvent).dataTransfer;
+    const allowed = desktop && !busy && canDrop(transfer);
+    if (transfer) transfer.dropEffect = allowed ? "copy" : "none";
+    setDropActive(allowed);
+  });
+  listen(document, "dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) setDropActive(false);
+  });
+  listen(document, "drop", (event) => {
+    event.preventDefault();
+    dragDepth = 0;
+    setDropActive(false);
+    void receiveDrop((event as DragEvent).dataTransfer);
+  });
   listen(document, "keydown", (event) => {
     const key = event as KeyboardEvent;
     if (!(key.metaKey || key.ctrlKey) || key.altKey || key.repeat) return;
@@ -222,11 +270,8 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
 
   return {
     ready,
-    setDropActive(active: boolean) {
-      if (disposed) return;
-      el("drop-overlay").hidden = !active || busy || !desktop;
-      el("drop-zone").classList.toggle("is-dragging", active && !busy && desktop);
-    },
+    setDropActive,
+    receiveDrop,
     receivePaths(paths: string[]) {
       if (paths.length !== 1) {
         if (!busy) {

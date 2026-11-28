@@ -1,4 +1,7 @@
-use std::{io::Cursor, path::Path};
+use std::{
+    io::{BufRead, Cursor, Seek},
+    path::Path,
+};
 
 use image::{
     imageops::FilterType, DynamicImage, GenericImageView, GrayImage, ImageDecoder, ImageFormat,
@@ -113,7 +116,20 @@ pub fn prepare_file(path: impl AsRef<Path>) -> Result<PreparedLabel> {
             "The image file is too large. The limit is 32 MiB.".into(),
         ));
     }
-    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    prepare_reader(ImageReader::open(path)?.with_guessed_format()?)
+}
+
+/// Decode in-memory file bytes with the same limits and orientation handling as files.
+pub fn prepare_bytes(bytes: &[u8]) -> Result<PreparedLabel> {
+    if bytes.len() as u64 > MAX_INPUT_BYTES {
+        return Err(Error::InvalidImage(
+            "The image is too large. The limit is 32 MiB.".into(),
+        ));
+    }
+    prepare_reader(ImageReader::new(Cursor::new(bytes)).with_guessed_format()?)
+}
+
+fn prepare_reader<R: BufRead + Seek>(mut reader: ImageReader<R>) -> Result<PreparedLabel> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DECODE_DIMENSION);
     limits.max_image_height = Some(MAX_DECODE_DIMENSION);

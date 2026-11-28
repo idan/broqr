@@ -39,6 +39,8 @@ export interface Backend {
   saveSettings(settings: Settings): Promise<void>;
   chooseImage(): Promise<string | null>;
   loadImage(path: string): Promise<LabelPreview>;
+  loadImageBytes(bytes: Uint8Array, name: string): Promise<LabelPreview>;
+  loadBrowserImage(source: string): Promise<LabelPreview>;
   pasteImage(): Promise<LabelPreview>;
   testPrinter(address: string): Promise<PrinterCheck>;
   printImage(id: number, address: string): Promise<PrintOutcome>;
@@ -60,6 +62,11 @@ export const nativeBackend: Backend = {
     return typeof path === "string" ? path : null;
   },
   loadImage: (path) => invoke("load_image", { path }),
+  loadImageBytes: async (bytes, name) => {
+    const preview = await invoke<LabelPreview>("load_image_bytes", bytes);
+    return { ...preview, name }; // Display-only filename; cached print pixels are unchanged.
+  },
+  loadBrowserImage: (source) => invoke("load_browser_image", { source }),
   pasteImage: () => invoke("paste_image"),
   testPrinter: (address) => invoke("test_printer", { address }),
   printImage: (id, address) => invoke("print_image", { id, address }),
