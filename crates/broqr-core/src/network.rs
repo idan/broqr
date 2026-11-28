@@ -33,6 +33,12 @@ impl FromStr for PrinterAddress {
     }
 }
 
+impl PrinterAddress {
+    pub fn socket_addr(self) -> SocketAddr {
+        self.0
+    }
+}
+
 impl fmt::Display for PrinterAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
@@ -145,18 +151,13 @@ fn preflight(stream: &mut TcpStream, options: NetworkOptions) -> Result<Option<P
     Ok(None)
 }
 
-/// Query the printer and verify its model, media, and ready state when it
-/// supplies status over TCP. This never sends raster data or a print command.
+/// Check reachability of the raw printing endpoint without sending any bytes.
+/// This is not a model/media check or proof that printing will complete.
 pub fn check_printer(address: PrinterAddress, options: NetworkOptions) -> Result<PrinterCheck> {
-    let mut stream = connect(address, options)?;
-    let status_verified = preflight(&mut stream, options)?.is_some();
+    let _stream = connect(address, options)?;
     Ok(PrinterCheck {
-        status_verified,
-        message: if status_verified {
-            "QL-810W ready · 62 mm continuous tape detected.".into()
-        } else {
-            "TCP connection works, but the printer did not return status.              Confirm that 62 mm continuous black-on-white tape is loaded.".into()
-        },
+        status_verified: false,
+        message: "Connected to the printing endpoint.".into(),
     })
 }
 
@@ -370,17 +371,20 @@ mod tests {
     }
 
     #[test]
-    fn connection_check_does_not_send_a_print_job() {
+    fn connection_check_does_not_send_any_commands() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = address(&listener);
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            read_query(&mut stream);
-            stream.write_all(&packet(0)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
             let mut extra = [0; 1];
             assert_eq!(stream.read(&mut extra).unwrap(), 0);
         });
-        assert!(check_printer(addr, options()).unwrap().status_verified);
+        let result = check_printer(addr, options()).unwrap();
+        assert!(!result.status_verified);
+        assert!(result.message.starts_with("Connected"));
         server.join().unwrap();
     }
 }

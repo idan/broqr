@@ -10,8 +10,8 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use broqr_core::{
-    check_printer, prepare_bytes, prepare_file, prepare_rgba, print_label, LabelLayout,
-    NetworkOptions, PreparedLabel, PrintOutcome, PrinterAddress, PrinterCheck, MAX_INPUT_BYTES,
+    prepare_bytes, prepare_file, prepare_rgba, print_label, LabelLayout, NetworkOptions,
+    PreparedLabel, PrintOutcome, PrinterAddress, MAX_INPUT_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -37,6 +37,10 @@ struct LoadedLabel {
 #[serde(rename_all = "camelCase")]
 struct Settings {
     printer_address: String,
+    #[serde(default)]
+    printer_name: String,
+    #[serde(default)]
+    printer_hostname: String,
 }
 
 #[derive(Serialize)]
@@ -76,6 +80,9 @@ fn save_settings(app: AppHandle, mut settings: Settings) -> CommandResult<()> {
             .printer_address
             .parse::<PrinterAddress>()
             .map_err(|e| e.to_string())?;
+    }
+    if !settings.printer_hostname.is_empty() {
+        settings.printer_hostname = broqr_discovery::validate_hostname(&settings.printer_hostname)?;
     }
     let path = settings_path(&app)?;
     if let Some(parent) = path.parent() {
@@ -195,13 +202,23 @@ async fn paste_image(state: State<'_, Arc<AppState>>) -> CommandResult<LabelPrev
 async fn test_printer(
     state: State<'_, Arc<AppState>>,
     address: String,
-) -> CommandResult<PrinterCheck> {
+    hostname: Option<String>,
+) -> CommandResult<broqr_discovery::Connection> {
     ensure_not_printing(&state)?;
-    let address = address
-        .parse::<PrinterAddress>()
-        .map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        check_printer(address, NetworkOptions::default()).map_err(|e| e.to_string())
+        broqr_discovery::test_connection(&address, hostname.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn discover_printers(
+    state: State<'_, Arc<AppState>>,
+) -> CommandResult<Vec<broqr_discovery::DiscoveredPrinter>> {
+    ensure_not_printing(&state)?;
+    tauri::async_runtime::spawn_blocking(|| {
+        broqr_discovery::discover(std::time::Duration::from_secs(4))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -259,6 +276,7 @@ fn main() {
             load_browser_image,
             paste_image,
             test_printer,
+            discover_printers,
             print_image
         ])
         .run(tauri::generate_context!())

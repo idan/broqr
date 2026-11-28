@@ -15,6 +15,20 @@ describe("native image imports", () => {
     expect(preview.name).toBe("Dropped image");
   });
 
+  it("discovers printers through the Rust backend", async () => {
+    vi.mocked(invoke).mockResolvedValue([]);
+    await nativeBackend.discoverPrinters();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("discover_printers");
+  });
+
+  it("checks manual addresses and discovered hostnames without a separate status requirement", async () => {
+    vi.mocked(invoke).mockResolvedValue({ address: "192.168.1.50" });
+    await nativeBackend.testPrinter("192.168.1.50");
+    expect(invoke).toHaveBeenLastCalledWith("test_printer", { address: "192.168.1.50", hostname: null });
+    await nativeBackend.testPrinter("192.168.1.50", "brw123.local.");
+    expect(invoke).toHaveBeenLastCalledWith("test_printer", { address: "192.168.1.50", hostname: "brw123.local." });
+  });
+
   it("uses Rust to fetch browser images, without webview CORS or browser cookies", async () => {
     vi.mocked(invoke).mockResolvedValue({ id: 8 });
     await nativeBackend.loadBrowserImage("https://example.test/qr.png");

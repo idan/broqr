@@ -3,6 +3,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 
 export interface Settings {
   printerAddress: string;
+  printerName?: string;
+  printerHostname?: string;
 }
 
 export interface LabelLayout {
@@ -24,8 +26,14 @@ export interface LabelPreview {
 }
 
 export interface PrinterCheck {
-  statusVerified: boolean;
-  message: string;
+  address: string;
+}
+
+export interface DiscoveredPrinter {
+  id: string;
+  name: string;
+  address: string;
+  hostname: string;
 }
 
 export interface PrintOutcome {
@@ -42,7 +50,8 @@ export interface Backend {
   loadImageBytes(bytes: Uint8Array, name: string): Promise<LabelPreview>;
   loadBrowserImage(source: string): Promise<LabelPreview>;
   pasteImage(): Promise<LabelPreview>;
-  testPrinter(address: string): Promise<PrinterCheck>;
+  discoverPrinters(): Promise<DiscoveredPrinter[]>;
+  testPrinter(address: string, hostname?: string): Promise<PrinterCheck>;
   printImage(id: number, address: string): Promise<PrintOutcome>;
 }
 
@@ -68,6 +77,7 @@ export const nativeBackend: Backend = {
   },
   loadBrowserImage: (source) => invoke("load_browser_image", { source }),
   pasteImage: () => invoke("paste_image"),
-  testPrinter: (address) => invoke("test_printer", { address }),
+  discoverPrinters: () => invoke("discover_printers"),
+  testPrinter: (address, hostname) => invoke("test_printer", { address, hostname: hostname || null }),
   printImage: (id, address) => invoke("print_image", { id, address }),
 };

@@ -1,0 +1,11 @@
+[package]
+name = "broqr-discovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+broqr-core.workspace = true
+serde.workspace = true
+mdns-sd = { version = "0.22", default-features = false }

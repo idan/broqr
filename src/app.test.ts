@@ -1,173 +1,61 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app";
-import type { Backend, LabelPreview } from "./backend";
+import type { Backend, DiscoveredPrinter, LabelPreview, PrinterCheck, Settings } from "./backend";
 
 const preview: LabelPreview = {
-  id: 42,
-  name: "return-code.png",
-  previewUrl: "data:image/png;base64,AA==",
+  id: 42, name: "return-code.png", previewUrl: "data:image/png;base64,AA==",
   layout: {
-    sourceWidth: 800, sourceHeight: 1000, widthDots: 696, heightDots: 870,
-    rotated: false, artworkWidthMm: 58.928, artworkLengthMm: 73.66,
-    labelLengthMm: 79.5867,
+    sourceWidth: 800, sourceHeight: 1000, widthDots: 696, heightDots: 870, rotated: false,
+    artworkWidthMm: 58.928, artworkLengthMm: 73.66, labelLengthMm: 79.5867,
   },
 };
+const discovered: DiscoveredPrinter = {
+  id: "brw123.local.", name: "Brother QL-810W", address: "192.168.1.50", hostname: "brw123.local.",
+};
 
-function backendMock(): Backend {
+function mockBackend(settings: Settings = { printerAddress: "192.168.1.50" }): Backend {
   return {
-    loadSettings: vi.fn().mockResolvedValue({ printerAddress: "192.168.1.50" }),
+    loadSettings: vi.fn().mockResolvedValue(settings),
     saveSettings: vi.fn().mockResolvedValue(undefined),
-    chooseImage: vi.fn().mockResolvedValue("/tmp/return-code.png"),
+    discoverPrinters: vi.fn().mockResolvedValue([discovered]),
+    testPrinter: vi.fn().mockImplementation(async (address: string) => ({ address })),
+    chooseImage: vi.fn().mockResolvedValue("/tmp/qr.png"),
     loadImage: vi.fn().mockResolvedValue(preview),
     loadImageBytes: vi.fn().mockResolvedValue(preview),
-    loadBrowserImage: vi.fn().mockResolvedValue({ ...preview, name: "Browser image" }),
-    pasteImage: vi.fn().mockResolvedValue({ ...preview, id: 43, name: "Clipboard image" }),
-    testPrinter: vi.fn().mockResolvedValue({ statusVerified: true, message: "Ready." }),
-    printImage: vi.fn().mockResolvedValue({ confirmed: true, bytesSent: 123, message: "Completed." }),
+    loadBrowserImage: vi.fn().mockResolvedValue(preview),
+    pasteImage: vi.fn().mockResolvedValue(preview),
+    printImage: vi.fn().mockResolvedValue({ confirmed: false, bytesSent: 123, message: "Sent; no status." }),
   };
 }
 
-describe("desktop app", () => {
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+describe("minimal desktop UI", () => {
   let root: HTMLElement;
   let backend: Backend;
   let app: ReturnType<typeof createApp>;
-
   const button = (id: string) => root.querySelector<HTMLButtonElement>(`#${id}`)!;
-  const text = (id: string) => root.querySelector(`#${id}`)!.textContent;
-  const idle = async () => {
-    await vi.waitFor(() => expect(button("choose-button").disabled).toBe(false));
+  const input = () => root.querySelector<HTMLInputElement>("#printer-address")!;
+  const status = () => root.querySelector("#status-text")!.textContent;
+  const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  const enter = (value: string) => {
+    input().value = value;
+    input().dispatchEvent(new Event("input", { bubbles: true }));
   };
-
-  beforeEach(async () => {
-    root = document.createElement("div");
-    document.body.append(root);
-    backend = backendMock();
-    app = createApp(root, backend, true);
-    await app.ready;
-  });
-
-  afterEach(() => {
-    app.dispose();
-    root.remove();
-  });
-
-  it("restores the printer address without automatically printing", () => {
-    expect(root.querySelector<HTMLInputElement>("#printer-address")!.value).toBe("192.168.1.50");
-    expect(button("print-button").disabled).toBe(true);
-    expect(backend.printImage).not.toHaveBeenCalled();
-  });
-
-  it("loads the entire image and shows the backend's exact preview and dimensions", async () => {
-    button("choose-button").click();
-    await idle();
-    expect(backend.loadImage).toHaveBeenCalledWith("/tmp/return-code.png");
-    expect(text("print-size")).toBe("696 × 870 dots");
-    expect(text("cut-length")).toBe("79.6 mm");
-    expect(root.querySelector("img")!.getAttribute("src")).toBe(preview.previewUrl);
-    expect(button("print-button").disabled).toBe(false);
-    expect(backend.printImage).not.toHaveBeenCalled();
-  });
-
-  it("prints only on request using the cached preview ID and saves the address", async () => {
-    await app.receivePaths(["/tmp/image.png"]);
-    button("print-button").click();
-    await idle();
-    expect(backend.saveSettings).toHaveBeenCalledWith({ printerAddress: "192.168.1.50" });
-    expect(backend.printImage).toHaveBeenCalledExactlyOnceWith(42, "192.168.1.50");
-    expect(text("status-text")).toBe("Completed.");
-  });
-
-  it("prevents overlapping jobs from rapid clicks and keyboard shortcuts", async () => {
-    await app.receivePaths(["/tmp/image.png"]);
-    let finish!: (result: { confirmed: boolean; bytesSent: number; message: string }) => void;
-    vi.mocked(backend.printImage).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
-    button("print-button").click();
-    button("print-button").click();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
-    await vi.waitFor(() => expect(backend.printImage).toHaveBeenCalledTimes(1));
-    expect(button("choose-button").disabled).toBe(true);
-    finish({ confirmed: true, bytesSent: 1, message: "Done." });
-    await idle();
-  });
-
-  it("does not claim printing succeeded when the printer did not confirm it", async () => {
-    vi.mocked(backend.printImage).mockResolvedValue({
-      confirmed: false, bytesSent: 123, message: "Sent; check the printer before retrying.",
-    });
-    await app.receivePaths(["/tmp/image.png"]);
-    button("print-button").click();
-    await idle();
-    expect(root.querySelector<HTMLElement>("#status")!.dataset.tone).toBe("warning");
-    expect(text("status-text")).toContain("check the printer");
-    expect(backend.printImage).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows errors and never automatically retries a failed job", async () => {
-    vi.mocked(backend.printImage).mockRejectedValue("Printer: cover is open.");
-    await app.receivePaths(["/tmp/image.png"]);
-    button("print-button").click();
-    await idle();
-    expect(text("status-text")).toContain("cover is open");
-    expect(root.querySelector<HTMLElement>("#status")!.dataset.tone).toBe("error");
-    expect(backend.printImage).toHaveBeenCalledTimes(1);
-  });
-
-  it("pastes from the clipboard but leaves normal text-field paste alone", async () => {
-    const input = root.querySelector<HTMLInputElement>("#printer-address")!;
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true }));
-    expect(backend.pasteImage).not.toHaveBeenCalled();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true }));
-    await idle();
-    expect(backend.pasteImage).toHaveBeenCalledTimes(1);
-    expect(text("image-name")).toBe("Clipboard image");
-  });
-
-  it("rejects multiple dropped files rather than printing or silently picking one", async () => {
-    await app.receivePaths(["one.png", "two.png"]);
-    expect(backend.loadImage).not.toHaveBeenCalled();
-    expect(text("status-text")).toContain("one image at a time");
-  });
-
-  it("renders filenames as text rather than HTML", async () => {
-    vi.mocked(backend.loadImage).mockResolvedValue({ ...preview, name: '<img src=x onerror="alert(1)">' });
-    await app.receivePaths(["/tmp/image.png"]);
-    expect(text("image-name")).toBe('<img src=x onerror="alert(1)">');
-    expect(root.querySelector("#image-name img")).toBeNull();
-  });
-
-  it("does not submit a print job if saving/validating the address fails", async () => {
-    await app.receivePaths(["/tmp/image.png"]);
-    vi.mocked(backend.saveSettings).mockRejectedValue("Invalid printer address.");
-    button("print-button").click();
-    await idle();
-    expect(text("status-text")).toContain("Invalid printer address");
-    expect(backend.printImage).not.toHaveBeenCalled();
-  });
-
-  it("disables printing when the address is cleared", async () => {
-    await app.receivePaths(["/tmp/image.png"]);
-    const input = root.querySelector<HTMLInputElement>("#printer-address")!;
-    input.value = "";
-    input.dispatchEvent(new Event("input"));
-    expect(button("print-button").disabled).toBe(true);
-    expect(button("test-button").disabled).toBe(true);
-  });
-
-  it("tests the printer connection without submitting a label", async () => {
-    button("test-button").click();
-    await idle();
-    expect(backend.testPrinter).toHaveBeenCalledExactlyOnceWith("192.168.1.50");
-    expect(backend.printImage).not.toHaveBeenCalled();
-  });
-
-  it("shows the rotation notice for landscape images", async () => {
-    vi.mocked(backend.loadImage).mockResolvedValue({
-      ...preview, layout: { ...preview.layout, rotated: true, sourceWidth: 1000, sourceHeight: 800 },
-    });
-    await app.receivePaths(["landscape.png"]);
-    expect(root.querySelector<HTMLElement>("#rotation-note")!.hidden).toBe(false);
-  });
-
+  const configure = () => {
+    if (button("configure-button").textContent === "Configure") button("configure-button").click();
+  };
+  const done = () => {
+    if (button("configure-button").textContent === "Done") button("configure-button").click();
+  };
+  const restart = async (replacement: Backend, desktop = true) => {
+    app.dispose(); backend = replacement; app = createApp(root, backend, desktop); await app.ready;
+  };
   function drop(data: Record<string, string> = {}, files: File[] = []) {
     const transfer = {
       files, types: [...Object.keys(data), ...(files.length ? ["Files"] : [])],
@@ -179,91 +67,270 @@ describe("desktop app", () => {
     return event;
   }
 
-  it("loads an image dragged from a browser, not the surrounding link, without printing", async () => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    root = document.createElement("div"); document.body.append(root);
+    backend = mockBackend(); app = createApp(root, backend, true); await app.ready;
+  });
+  afterEach(() => {
+    app.dispose(); root.remove(); vi.useRealTimers();
+  });
+
+  it("shows only status/configure and a clickable drop target on the main screen", () => {
+    expect(status()).toBe("192.168.1.50 · Connected");
+    expect(button("configure-button").textContent).toBe("Configure");
+    expect(button("choose-target").disabled).toBe(false);
+    expect(root.querySelector("h1,h2,h3,footer")).toBeNull();
+    expect(root.querySelector("#empty-state")!.textContent).toContain("Drop or paste an image");
+    expect(root.querySelector("#empty-state")!.textContent).toContain("Click to choose");
+    expect(backend.printImage).not.toHaveBeenCalled();
+  });
+
+  it("opens configuration automatically on first run, without unsolicited discovery", async () => {
+    await restart(mockBackend({ printerAddress: "" }));
+    expect(button("configure-button").textContent).toBe("Done");
+    expect(root.querySelector<HTMLElement>("#config-screen")!.hidden).toBe(false);
+    expect(backend.testPrinter).not.toHaveBeenCalled();
+    expect(backend.discoverPrinters).not.toHaveBeenCalled();
+    done();
+    expect(button("choose-target").disabled).toBe(true);
+    expect(root.querySelector("#drop-zone")!.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("automatically checks a saved printer and refreshes its current address", async () => {
+    const next = mockBackend({ printerAddress: "192.168.1.50", printerName: "QL-810W", printerHostname: "brw123.local." });
+    vi.mocked(next.testPrinter).mockResolvedValue({ address: "192.168.1.75" });
+    await restart(next);
+    expect(backend.testPrinter).toHaveBeenCalledExactlyOnceWith("192.168.1.50", "brw123.local.");
+    expect(status()).toBe("QL-810W · Connected");
+    expect(backend.saveSettings).toHaveBeenCalledWith({
+      printerAddress: "192.168.1.75", printerName: "QL-810W", printerHostname: "brw123.local.",
+    });
+  });
+
+  it("debounces valid partial and completed IP addresses for one second after typing stops", async () => {
+    configure(); vi.mocked(backend.testPrinter).mockClear(); vi.mocked(backend.saveSettings).mockClear();
+    enter("192.168.1.1");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(backend.testPrinter).not.toHaveBeenCalled();
+    enter("192.168.1.123");
+    await vi.advanceTimersByTimeAsync(999);
+    expect(backend.testPrinter).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(backend.testPrinter).toHaveBeenCalledExactlyOnceWith("192.168.1.123", undefined);
+    expect(status()).toBe("192.168.1.123 · Connected");
+    expect(backend.saveSettings).toHaveBeenCalledExactlyOnceWith({
+      printerAddress: "192.168.1.123", printerName: "", printerHostname: "",
+    });
+    expect(button("configure-button").textContent).toBe("Done");
+  });
+
+  it("invalidates the active connection immediately during manual editing", () => {
+    configure(); enter("192.168.1.");
+    expect(status()).toBe("Not connected");
+    done();
+    expect(button("choose-target").disabled).toBe(true);
+  });
+
+  it("does not test invalid or empty input", async () => {
+    configure(); vi.mocked(backend.testPrinter).mockClear();
+    enter("not an ip"); await vi.advanceTimersByTimeAsync(1000);
+    expect(root.querySelector("#config-message")!.textContent).toBe("Enter a valid IP address");
+    enter(""); await vi.advanceTimersByTimeAsync(1000);
+    expect(backend.testPrinter).not.toHaveBeenCalled();
+  });
+
+  it("discovers printers and tests a selection immediately without a debounce or Save click", async () => {
+    configure(); button("find-button").click(); await flush();
+    expect(backend.discoverPrinters).toHaveBeenCalledTimes(1);
+    vi.mocked(backend.testPrinter).mockClear();
+    root.querySelector<HTMLButtonElement>(".printer")!.click(); await flush();
+    expect(backend.testPrinter).toHaveBeenCalledExactlyOnceWith(discovered.address, discovered.hostname);
+    expect(status()).toBe("Brother QL-810W · Connected");
+    expect(input().value).toBe(discovered.address);
+    expect(button("configure-button").textContent).toBe("Done");
+  });
+
+  it("reports an empty discovery result without adding headings or explanatory sections", async () => {
+    configure(); vi.mocked(backend.discoverPrinters).mockResolvedValue([]);
+    button("find-button").click(); await flush();
+    expect(root.querySelector("#discovery-message")!.textContent).toBe("No printers found");
+  });
+
+  it("ignores an older successful connection result after a newer manual address", async () => {
+    configure();
+    const old = deferred<PrinterCheck>();
+    vi.mocked(backend.testPrinter).mockImplementation((address) =>
+      address === "192.168.1.1" ? old.promise : Promise.resolve({ address }));
+    vi.mocked(backend.saveSettings).mockClear();
+    enter("192.168.1.1"); await vi.advanceTimersByTimeAsync(1000);
+    enter("192.168.1.123"); await vi.advanceTimersByTimeAsync(1000);
+    old.resolve({ address: "192.168.1.1" }); await flush();
+    expect(status()).toBe("192.168.1.123 · Connected");
+    expect(backend.saveSettings).toHaveBeenCalledTimes(1);
+    expect(input().value).toBe("192.168.1.123");
+  });
+
+  it("ignores stale errors after a newer discovered selection", async () => {
+    configure(); const old = deferred<PrinterCheck>();
+    vi.mocked(backend.testPrinter).mockImplementation((address) =>
+      address === "192.168.1.1" ? old.promise : Promise.resolve({ address }));
+    enter("192.168.1.1"); await vi.advanceTimersByTimeAsync(1000);
+    button("find-button").click(); await flush();
+    root.querySelector<HTMLButtonElement>(".printer")!.click(); await flush();
+    old.reject("offline"); await flush();
+    expect(status()).toBe("Brother QL-810W · Connected");
+  });
+
+  it("serializes saves so an older pending write cannot replace the newest printer", async () => {
+    configure(); const oldWrite = deferred<void>();
+    vi.mocked(backend.saveSettings).mockClear();
+    vi.mocked(backend.saveSettings).mockImplementation((settings) =>
+      settings.printerAddress === "192.168.1.1" ? oldWrite.promise : Promise.resolve());
+    enter("192.168.1.1"); await vi.advanceTimersByTimeAsync(1000);
+    enter("192.168.1.123"); await vi.advanceTimersByTimeAsync(1000);
+    expect(backend.saveSettings).toHaveBeenCalledTimes(1);
+    oldWrite.resolve(); await flush();
+    expect(vi.mocked(backend.saveSettings).mock.calls.at(-1)?.[0].printerAddress).toBe("192.168.1.123");
+    expect(status()).toBe("192.168.1.123 · Connected");
+  });
+
+  it("disables drop, choose, paste, and print when no active printer is reachable", async () => {
+    const next = mockBackend(); vi.mocked(next.testPrinter).mockRejectedValue("offline");
+    await restart(next);
+    expect(status()).toBe("Printer unavailable");
+    button("choose-target").click();
+    drop({ "text/uri-list": "https://example.test/qr.png" });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true }));
+    await app.receivePaths(["image.png"]); await flush();
+    expect(backend.chooseImage).not.toHaveBeenCalled();
+    expect(backend.loadBrowserImage).not.toHaveBeenCalled();
+    expect(backend.loadImage).not.toHaveBeenCalled();
+    expect(backend.pasteImage).not.toHaveBeenCalled();
+    expect(backend.printImage).not.toHaveBeenCalled();
+  });
+
+  it("background checks disable an offline printer, then allow reconnection", async () => {
+    vi.mocked(backend.testPrinter).mockRejectedValueOnce("offline");
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(status()).toBe("Printer unavailable");
+    expect(button("choose-target").disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(status()).toContain("Connected");
+    expect(button("choose-target").disabled).toBe(false);
+  });
+
+  it("loads by clicking anywhere in the target, then waits for a deliberate Print click", async () => {
+    root.querySelector<HTMLElement>(".qr-decoration")!.click(); await flush();
+    expect(backend.chooseImage).toHaveBeenCalledTimes(1);
+    expect(backend.loadImage).toHaveBeenCalledWith("/tmp/qr.png");
+    expect(root.querySelector("img")!.getAttribute("src")).toBe(preview.previewUrl);
+    expect(button("print-button").hidden).toBe(false);
+    expect(backend.printImage).not.toHaveBeenCalled();
+    button("print-button").click(); await flush();
+    expect(backend.printImage).toHaveBeenCalledExactlyOnceWith(42, "192.168.1.50");
+    expect(backend.chooseImage).toHaveBeenCalledTimes(1);
+    expect(status()).toBe("Sent to printer");
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(status()).toBe("192.168.1.50 · Connected");
+  });
+
+  it("prevents duplicate jobs and background checks while printing", async () => {
+    await app.receivePaths(["qr.png"]);
+    const job = deferred<{ confirmed: boolean; bytesSent: number; message: string }>();
+    vi.mocked(backend.printImage).mockReturnValue(job.promise);
+    vi.mocked(backend.testPrinter).mockClear();
+    button("print-button").click(); button("print-button").click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(backend.printImage).toHaveBeenCalledTimes(1);
+    expect(backend.testPrinter).not.toHaveBeenCalled();
+    expect(status()).toBe("Sending…");
+    expect(button("configure-button").disabled).toBe(true);
+    job.resolve({ confirmed: false, bytesSent: 1, message: "Sent" }); await flush();
+  });
+
+  it("shows print errors without retrying", async () => {
+    await app.receivePaths(["qr.png"]);
+    vi.mocked(backend.printImage).mockRejectedValue("Printer: cover is open.");
+    button("print-button").click(); await flush();
+    expect(status()).toContain("cover is open");
+    expect(backend.printImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts browser image drops without navigating or automatically printing", async () => {
     const event = drop({
       "text/html": '<a href="https://example.test/return"><img src="https://cdn.example.test/qr.png"></a>',
       "text/uri-list": "https://example.test/return",
     });
-    await idle();
+    await flush();
     expect(event.defaultPrevented).toBe(true);
     expect(backend.loadBrowserImage).toHaveBeenCalledExactlyOnceWith("https://cdn.example.test/qr.png");
-    expect(text("image-name")).toBe("Browser image");
     expect(backend.printImage).not.toHaveBeenCalled();
-    expect(backend.pasteImage).not.toHaveBeenCalled();
   });
 
-  it("accepts embedded image data from a browser", async () => {
-    drop({ "text/html": '<img src="data:image/png;base64,AA==">' });
-    await idle();
-    expect(backend.loadBrowserImage).toHaveBeenCalledExactlyOnceWith("data:image/png;base64,AA==");
-  });
-
-  it("still loads saved files using bytes rather than inaccessible browser file paths", async () => {
+  it("accepts embedded image data and saved file bytes", async () => {
+    drop({ "text/html": '<img src="data:image/png;base64,AA==">' }); await flush();
+    expect(backend.loadBrowserImage).toHaveBeenCalledWith("data:image/png;base64,AA==");
     const file = new File([new Uint8Array([1, 2, 3])], "qr.png", { type: "image/png" });
     Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([1, 2, 3]).buffer });
-    drop({}, [file]);
-    await idle();
+    drop({}, [file]); await flush();
     expect(backend.loadImageBytes).toHaveBeenCalledExactlyOnceWith(new Uint8Array([1, 2, 3]), "qr.png");
-    expect(backend.loadImage).not.toHaveBeenCalled();
-    expect(backend.loadBrowserImage).not.toHaveBeenCalled();
+  });
+
+  it("pastes outside input fields but preserves normal text paste in configuration", async () => {
+    configure();
+    input().dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true }));
+    expect(backend.pasteImage).not.toHaveBeenCalled();
+    done();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true })); await flush();
+    expect(backend.pasteImage).toHaveBeenCalledTimes(1);
     expect(backend.printImage).not.toHaveBeenCalled();
   });
 
-  it("shows a paste fallback for private blob URLs without reading an unrelated clipboard", async () => {
-    drop({ "text/uri-list": "blob:https://example.test/private" });
-    await idle();
-    expect(text("status-text")).toContain("Paste image");
+  it("keeps an existing preview when a browser download fails", async () => {
+    await app.receivePaths(["qr.png"]);
+    vi.mocked(backend.loadBrowserImage).mockRejectedValue("Use Copy Image → Paste image.");
+    drop({ "text/uri-list": "https://example.test/private.png" }); await flush();
+    expect(status()).toContain("Paste image");
+    expect(root.querySelector("img")!.getAttribute("src")).toBe(preview.previewUrl);
+  });
+
+  it("never substitutes clipboard data for a private blob drag", async () => {
+    drop({ "text/uri-list": "blob:https://example.test/private" }); await flush();
+    expect(status()).toContain("Paste image");
     expect(backend.loadBrowserImage).not.toHaveBeenCalled();
     expect(backend.pasteImage).not.toHaveBeenCalled();
   });
 
-  it("reports an authenticated image download failure and preserves the previous preview", async () => {
-    await app.receivePaths(["qr.png"]);
-    vi.mocked(backend.loadBrowserImage).mockRejectedValue("Website requires login. Use Copy Image → Paste image.");
-    drop({ "text/uri-list": "https://example.test/private.png" });
-    await idle();
-    expect(text("status-text")).toContain("requires login");
-    expect(text("image-name")).toBe(preview.name);
-    expect(backend.printImage).not.toHaveBeenCalled();
-  });
-
-  it("blocks duplicate drops while a browser image is being loaded", async () => {
-    let finish!: (result: LabelPreview) => void;
-    vi.mocked(backend.loadBrowserImage).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  it("rejects multiple dropped images and blocks overlapping loads", async () => {
+    await app.receivePaths(["one.png", "two.png"]);
+    expect(status()).toContain("one image at a time");
+    const image = deferred<LabelPreview>();
+    vi.mocked(backend.loadBrowserImage).mockReturnValue(image.promise);
     drop({ "text/uri-list": "https://example.test/one.png" });
     drop({ "text/uri-list": "https://example.test/two.png" });
-    expect(backend.loadBrowserImage).toHaveBeenCalledExactlyOnceWith("https://example.test/one.png");
-    finish(preview);
-    await idle();
+    expect(backend.loadBrowserImage).toHaveBeenCalledTimes(1);
+    image.resolve(preview); await flush();
   });
 
-  it("accepts and cancels drag hover without navigating the webview", () => {
-    const transfer = { types: ["text/html"], dropEffect: "none" } as unknown as DataTransfer;
-    for (const type of ["dragenter", "dragover"]) {
-      const event = new Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperty(event, "dataTransfer", { value: transfer });
-      root.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
-    }
-    expect(transfer.dropEffect).toBe("copy");
-    expect(root.querySelector<HTMLElement>("#drop-overlay")!.hidden).toBe(false);
-    root.dispatchEvent(new Event("dragleave", { bubbles: true }));
-    expect(root.querySelector<HTMLElement>("#drop-overlay")!.hidden).toBe(true);
+  it("disposes debounce, poll, and late connection results cleanly", async () => {
+    configure(); vi.mocked(backend.testPrinter).mockClear();
+    enter("192.168.1.1"); app.dispose();
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(backend.testPrinter).not.toHaveBeenCalled();
   });
 
-  it("does not invoke native functionality in browser-preview mode", async () => {
-    app.dispose();
-    backend = backendMock();
-    app = createApp(root, backend, false);
-    await app.ready;
-    button("choose-button").click();
-    await app.receivePaths(["image.png"]);
+  it("does not call native features in browser-preview mode", async () => {
+    await restart(mockBackend(), false);
+    button("find-button").click(); done();
     drop({ "text/uri-list": "https://example.test/qr.png" });
-    expect(backend.loadBrowserImage).not.toHaveBeenCalled();
-    expect(backend.loadImageBytes).not.toHaveBeenCalled();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true }));
+    await flush();
+    expect(status()).toBe("Desktop app required");
     expect(backend.loadSettings).not.toHaveBeenCalled();
-    expect(backend.loadImage).not.toHaveBeenCalled();
-    expect(backend.chooseImage).not.toHaveBeenCalled();
-    expect(root.querySelector<HTMLElement>("#browser-notice")!.hidden).toBe(false);
+    expect(backend.discoverPrinters).not.toHaveBeenCalled();
+    expect(backend.loadBrowserImage).not.toHaveBeenCalled();
+    expect(backend.pasteImage).not.toHaveBeenCalled();
   });
 });

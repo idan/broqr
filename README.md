@@ -9,7 +9,9 @@ Drag an image directly from your browser, drop a saved file, choose, or paste;
 preview it; print one label and automatically cut it. No system print dialog,
 printer driver, Python runtime, cloud upload, or QR decoding is involved.
 
-![BroQR preview with a synthetic QR code and bottom text](docs/preview.png)
+![BroQR main screen](docs/main.png)
+
+[Configuration](docs/config.png) · [Print preview](docs/preview.png)
 
 ## Image sizing
 
@@ -58,17 +60,27 @@ npm run desktop:dev
 
 In the app:
 
-1. Enter the printer's Wi-Fi IP address, then **Save** or **Test connection**.
-2. Drag the QR image directly from your browser into the window, drop a saved
-   image file, **Choose image**, or **Paste image**.
-3. Check the preview and estimated cut length.
-4. Click **Print label**.
+1. First run opens configuration. Click **Find printers** and select your QL-810W,
+   or type its IP address. A connection check runs automatically; typing waits
+   one second after the last keystroke. Successful choices are saved automatically.
+2. Click **Done**. The top bar shows the selected printer and connection status;
+   **Configure** returns to setup at any time.
+3. Drag an image onto the main area, paste with **Ctrl/⌘ V**, or click anywhere
+   in that area to choose a file. It is disabled while no printer is connected.
+4. Check the preview and deliberately click **Print**. Loading never prints.
+
+There are no section headers, dimensions, extra action buttons, or footers.
+The window opens at 480 × 520 and can be resized. Saved printers are checked
+on startup and every 15 seconds while idle; failed checks disable image input
+until a later successful check.
 
 Keyboard shortcuts: **Ctrl/⌘ O** to choose, **Ctrl/⌘ V** to paste an image (outside
 text fields), and **Ctrl/⌘ Enter** to print.
 
 The printer address is saved in the platform's application configuration
-directory under `com.broqr.desktop/settings.json`. Images stay only in memory;
+directory under `com.broqr.desktop/settings.json`, along with its discovered
+name and `.local` hostname where available. Settings from earlier versions
+containing only `printerAddress` are migrated automatically. Images stay only in memory;
 the app does not retain copies or upload them. Browser image URLs are fetched
 directly from their source, without sharing browser cookies or login state.
 
@@ -83,7 +95,7 @@ it never prints automatically.
 A private `blob:` URL belongs to the source browser and cannot be downloaded by
 a different app unless the drag includes actual file bytes. An image that
 requires your browser's cookies may also fail to download. In either case,
-**Copy Image → Paste image** is the reliable fallback; BroQR does not inspect
+**Copy Image → Ctrl/⌘ V** is the reliable fallback; BroQR does not inspect
 your browser profile or silently substitute clipboard content.
 
 Downloads have a 15-second timeout, a 32 MiB size limit (including responses
@@ -93,10 +105,36 @@ error messages or saved in settings. Browser files are passed to Rust as raw
 bytes, so file drops still work after disabling Tauri's file-only drag handler
 for HTML5/WebView2 drag-and-drop support on Windows.
 
+### Printer discovery and connection status
+
+**Find printers** browses local mDNS/DNS-SD services (`_pdl-datastream._tcp`,
+`_printer._tcp`, `_ipp._tcp`) for about four seconds and lists matching QL-810W
+printers. Results for the same hostname are combined. This uses a pure Rust
+mDNS implementation—no Bonjour installation, Brother driver, or subnet scan.
+Only an explicitly selected result is connected; finding one does not select it.
+
+A discovered `.local` hostname is remembered and resolved on later connection
+checks, so a changed DHCP address can be refreshed. The last IP is a fallback
+when multicast resolution is unavailable. Raw-service advertisements supply the
+printing port; IPP/LPR advertisements identify the printer but do not change the
+raw printing port from **9100**. Generic arbitrary DNS hostname entry is not
+supported; manual input accepts IP addresses or explicit IP/port pairs, such as
+`192.168.1.50:9100` or `[::1]:9100`.
+
 The computer and printer must be reachable on the same network, with raw TCP
-printing on port **9100** enabled. A DHCP reservation is recommended. An explicit
-IP/port pair is accepted too, e.g. `192.168.1.50:9100` or `[::1]:9100`. Hostnames
-and printer discovery are intentionally not implemented.
+printing enabled. Discovery needs multicast UDP 5353 and may be blocked by
+firewalls, guest Wi-Fi, VPNs, or network isolation. Allow local-network access
+if macOS prompts for it; the app includes its local-network usage declaration.
+If discovery finds nothing, manual IP entry still works. A DHCP reservation is
+useful when configuring by IP.
+
+**Connected** means the raw printing endpoint accepted a TCP connection. The
+availability check sends **no printer commands**, does not consume labels, and
+does not depend on raster status replies that may be absent over Wi-Fi. It does
+**not** verify the model, tape, cover, or job completion. Detailed SNMP status is
+not implemented. All connection checks are automatic; there is no Test or Save
+button. A newer edit/selection invalidates older check results, and settings
+writes are serialized so a slow stale operation cannot restore the wrong printer.
 
 ## Build installers
 
@@ -139,8 +177,8 @@ libayatana-appindicator3-dev`. See
 
 ## Rust CLI (no desktop/webview dependencies)
 
-The workspace defaults to the core and CLI, so these commands also work on
-headless systems without GTK/WebKit.
+The workspace defaults to the headless Rust crates and CLI, so these commands
+also work on systems without GTK/WebKit.
 
 Prepare and inspect without printing:
 
@@ -179,9 +217,11 @@ printer, etc. stop the job when reported.
 Some network configurations expose a write-only/raw endpoint without status
 replies. BroQR can still send a job in that case. The UI distinguishes:
 
-- **Printing completed:** the printer explicitly confirmed completion.
-- **Label sent, unconfirmed:** all bytes were sent, but no completion status
-  arrived. Check the physical printer before printing again.
+- The desktop UI simply shows **Sent to printer** after a complete transmission.
+  This is not a claim that physical printing finished. Check the physical printer
+  before deliberately repeating a label if nothing came out.
+- The CLI retains detailed output: **Printing completed** only when the printer
+  explicitly confirms it; otherwise **Label sent, unconfirmed**.
 
 No job is automatically retried. The UI and backend both prevent overlapping
 print requests from this app. Other apps/computers should not print to the same
@@ -226,12 +266,23 @@ the bottom text is present and readable, then scan the printed QR. Its payload
 should be `BROQR TEST - NOT AN AMAZON RETURN CODE`. Try one of your real return
 images next, keeping any original quiet-zone border intact.
 
+To explicitly exercise real local multicast with a mock printer (no real printer
+is contacted or printed to), run:
+
+```sh
+cargo test -p broqr-discovery multicast_smoke -- --ignored --nocapture
+```
+
+This test is skipped by default because CI/network policies may block multicast.
+
 Tests cover sizing, bottom-content preservation, rotation, transparency,
 monochrome preview parity, golden raster commands/bit packing, a generated QR
 that remains decodable after scaling, mock TCP printer status/transfer behavior,
 and UI print/paste/error/concurrency behavior. Browser imports also have tests
 for drag formats, binary file IPC, data images, redirects, HTTP errors, download
-size limits, and credential/privacy handling. They do **not** replace a real
+size limits, credential/privacy handling, discovery result filtering/deduplication,
+connection checks that send no bytes, first-run setup, input debounce, stale
+results, serialized saving, disconnected input guards, and deliberate printing. They do **not** replace a real
 printer or Windows/macOS drag-and-drop test.
 
 Supported file formats: PNG, JPEG, WebP, BMP, GIF, TIFF. Animated/multi-page
@@ -247,6 +298,7 @@ src-tauri/            Native desktop commands, settings, clipboard, packaging
 crates/broqr-core/    Image preparation, Brother raster encoder, TCP/status
 crates/broqr-cli/     Standalone Rust CLI
 crates/broqr-input/   Bounded HTTP(S)/embedded browser image imports
+crates/broqr-discovery/ Local mDNS discovery, address refresh, connection checks
 .github/workflows/   Cross-platform tests and installer builds
 ```
 
