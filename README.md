@@ -158,7 +158,9 @@ installers and a **universal macOS DMG** (Intel + Apple Silicon).
 Every successful push to `main` creates a **new draft prerelease** with those
 installers attached, after all tests and platform builds pass. Drafts use tags
 like `main-build-12-abc1234`, tied to the exact commit; the application version
-is not automatically bumped. Nothing is published automatically.
+is not automatically bumped. Notes contain only a link to the build commit and
+linked commit subjects since the previous release, including draft releases.
+The first release lists the full history. Nothing is published automatically.
 
 Find your drafts on the [Releases page](https://github.com/idan/broqr/releases)
 while signed in as the owner/collaborator. Installers are also kept as Actions
