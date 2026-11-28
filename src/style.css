@@ -39,9 +39,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #7d9965; outline-
 .drop-zone[aria-disabled="true"] { opacity: .38; background: #e8ebe4; border-style: solid; }
 .has-image .choose-target { padding: 18px 22px 76px; }
 #label-preview { max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: pixelated; box-shadow: 0 2px 10px #23322d10; }
-.print-button { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); background: #233b30; color: var(--accent); border: 0; border-radius: 8px; padding: 11px 35px; min-width: 120px; font-size: 14px; }
+.image-actions { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
+.print-button { background: #233b30; color: var(--accent); border: 0; border-radius: 8px; padding: 11px 35px; min-width: 120px; font-size: 14px; }
 .print-button:hover:not(:disabled) { background: #344f40; }
-.print-button:disabled { opacity: .5; }
+.print-button:disabled, .clear-button:disabled { opacity: .5; }
+.clear-button { background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 10px 24px; font-size: 14px; }
+.clear-button:hover:not(:disabled) { background: var(--surface); }
 .drop-overlay { pointer-events: none; position: absolute; inset: 0; border-radius: inherit; background: #dceea866; border: 2px solid #88a265; }
 .config-screen { padding: 28px 24px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; }
 #find-button { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 11px 20px; font-size: 13px; align-self: center; }

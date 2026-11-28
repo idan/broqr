@@ -4,7 +4,7 @@ default-members = ["crates/broqr-core", "crates/broqr-cli", "crates/broqr-input"
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 rust-version = "1.88"

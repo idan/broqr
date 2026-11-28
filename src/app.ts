@@ -35,7 +35,10 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
           </span>
           <img id="label-preview" alt="Image preview" draggable="false" hidden />
         </button>
-        <button id="print-button" class="print-button" type="button" hidden>Print</button>
+        <div id="image-actions" class="image-actions" hidden>
+          <button id="print-button" class="print-button" type="button" hidden>Print</button>
+          <button id="clear-button" class="clear-button" type="button" hidden>Clear</button>
+        </div>
         <div id="drop-overlay" class="drop-overlay" aria-hidden="true" hidden></div>
       </div>
     </main>
@@ -46,6 +49,7 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
   const configButton = el<HTMLButtonElement>("configure-button");
   const chooseButton = el<HTMLButtonElement>("choose-target");
   const printButton = el<HTMLButtonElement>("print-button");
+  const clearButton = el<HTMLButtonElement>("clear-button");
   const findButton = el<HTMLButtonElement>("find-button");
   const cleanups: Array<() => void> = [];
   let label: LabelPreview | null = null;
@@ -134,6 +138,9 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
     chooseButton.disabled = !enabled();
     printButton.disabled = !enabled() || !label;
     printButton.hidden = !label;
+    clearButton.disabled = !enabled() || !label;
+    clearButton.hidden = !label;
+    el("image-actions").hidden = !label;
     findButton.disabled = !desktop || starting || discovering || !!operation;
     findButton.textContent = discovering ? "Searching…" : "Find printers";
     input.disabled = !desktop || starting || !!operation;
@@ -146,6 +153,7 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
     const image = el<HTMLImageElement>("label-preview");
     image.hidden = !label;
     if (label && image.getAttribute("src") !== label.previewUrl) image.src = label.previewUrl;
+    if (!label) image.removeAttribute("src");
     el("drop-zone").classList.toggle("has-image", !!label);
     if (!enabled()) setDropActive(false);
     renderPrinters();
@@ -249,7 +257,7 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
     if (path) accept(await backend.loadImage(path));
   });
   const paste = () => perform("Loading…", async () => accept(await backend.pasteImage()));
-  const print = () => perform("Sending…", async () => {
+  const print = () => !label ? Promise.resolve() : perform("Sending…", async () => {
     if (!label || !active) return;
     await backend.printImage(label.id, active.address);
     showNotice("Sent to printer", true);
@@ -293,6 +301,13 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
   });
   listen(chooseButton, "click", () => { void choose(); });
   listen(printButton, "click", () => { void print(); });
+  listen(clearButton, "click", () => {
+    if (!enabled() || !label) return;
+    label = null;
+    showNotice("");
+    render();
+    chooseButton.focus();
+  });
 
   const editing = (target: EventTarget | null) => target instanceof HTMLElement
     && (target.matches("input, textarea") || target.isContentEditable);

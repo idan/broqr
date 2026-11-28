@@ -235,6 +235,60 @@ describe("minimal desktop UI", () => {
     expect(status()).toBe("192.168.1.50 · Connected");
   });
 
+  it("clears the loaded image and restores the empty state without changing the printer", async () => {
+    expect(button("clear-button").hidden).toBe(true);
+    await app.receivePaths(["qr.png"]);
+    expect(button("clear-button").hidden).toBe(false);
+    expect(button("clear-button").disabled).toBe(false);
+    vi.mocked(backend.saveSettings).mockClear();
+    button("clear-button").click();
+    expect(root.querySelector<HTMLElement>("#empty-state")!.hidden).toBe(false);
+    expect(root.querySelector<HTMLImageElement>("#label-preview")!.hidden).toBe(true);
+    expect(root.querySelector("img")!.hasAttribute("src")).toBe(false);
+    expect(button("print-button").hidden).toBe(true);
+    expect(button("clear-button").hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>("#image-actions")!.hidden).toBe(true);
+    expect(root.querySelector("#drop-zone")!.classList.contains("has-image")).toBe(false);
+    expect(status()).toBe("192.168.1.50 · Connected");
+    expect(document.activeElement).toBe(button("choose-target"));
+    expect(backend.chooseImage).not.toHaveBeenCalled();
+    expect(backend.saveSettings).not.toHaveBeenCalled();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+    await flush();
+    expect(backend.printImage).not.toHaveBeenCalled();
+    expect(status()).toBe("192.168.1.50 · Connected");
+  });
+
+  it("allows loading and printing a new image after Clear", async () => {
+    await app.receivePaths(["old.png"]);
+    button("clear-button").click();
+    vi.mocked(backend.loadImage).mockResolvedValue({ ...preview, id: 99 });
+    button("choose-target").click(); await flush();
+    button("print-button").click(); await flush();
+    expect(backend.printImage).toHaveBeenCalledExactlyOnceWith(99, "192.168.1.50");
+    expect(button("clear-button").hidden).toBe(false);
+    button("clear-button").click();
+    expect(status()).toBe("192.168.1.50 · Connected");
+  });
+
+  it("disables Clear during image loading and printing", async () => {
+    await app.receivePaths(["old.png"]);
+    const loading = deferred<LabelPreview>();
+    vi.mocked(backend.loadImage).mockReturnValue(loading.promise);
+    const pending = app.receivePaths(["new.png"]);
+    expect(button("clear-button").disabled).toBe(true);
+    button("clear-button").click();
+    loading.resolve({ ...preview, id: 99 }); await pending;
+    const job = deferred<{ confirmed: boolean; bytesSent: number; message: string }>();
+    vi.mocked(backend.printImage).mockReturnValue(job.promise);
+    button("print-button").click();
+    expect(button("clear-button").disabled).toBe(true);
+    button("clear-button").click();
+    job.resolve({ confirmed: false, bytesSent: 123, message: "Sent" }); await flush();
+    expect(root.querySelector<HTMLElement>("#empty-state")!.hidden).toBe(true);
+    expect(backend.printImage).toHaveBeenCalledExactlyOnceWith(99, "192.168.1.50");
+  });
+
   it("prevents duplicate jobs and background checks while printing", async () => {
     await app.receivePaths(["qr.png"]);
     const job = deferred<{ confirmed: boolean; bytesSent: number; message: string }>();

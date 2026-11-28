@@ -68,6 +68,8 @@ In the app:
 3. Drag an image onto the main area, paste with **Ctrl/⌘ V**, or click anywhere
    in that area to choose a file. It is disabled while no printer is connected.
 4. Check the preview and deliberately click **Print**. Loading never prints.
+   **Clear**, next to Print, returns to the empty drop target without changing
+   the selected printer.
 
 There are no section headers, dimensions, extra action buttons, or footers.
 The window opens at 480 × 520 and can be resized. Saved printers are checked
