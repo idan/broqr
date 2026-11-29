@@ -1,4 +1,4 @@
-name: Test, build, and draft release
+name: Test, build, and publish prerelease
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Do not cancel older main builds: every successful push gets its own draft.
+# Do not cancel older main builds: every successful push gets its own prerelease.
 permissions:
   contents: read
 
@@ -86,8 +86,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  draft-release:
-    name: Create draft release
+  prerelease:
+    name: Publish prerelease
     needs: desktop
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -104,7 +104,7 @@ jobs:
           pattern: BroQR-*
           path: release-assets
           merge-multiple: true
-      - name: Create or update this build's draft
+      - name: Create and publish this build's prerelease
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -125,9 +125,11 @@ jobs:
             fi
             gh release edit "$tag" --title "$title" --notes-file release-notes.md
           else
+            # Keep the release private until all installers have uploaded.
             gh release create "$tag" --draft --prerelease \
               --target "$GITHUB_SHA" --title "$title" --notes-file release-notes.md
           fi
           gh release upload "$tag" release-assets/* --clobber
+          gh release edit "$tag" --draft=false --prerelease
           url="$(gh release view "$tag" --json url --jq .url)"
-          echo "Draft release: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published prerelease: $url" >> "$GITHUB_STEP_SUMMARY"
