@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "broqr-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "broqr-core",
  "clap",
@@ -258,24 +258,27 @@ dependencies = [
 
 [[package]]
 name = "broqr-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "image",
+ "log",
  "qrcodegen",
  "rqrr",
  "serde",
  "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]
 name = "broqr-desktop"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "arboard",
  "base64 0.22.1",
  "broqr-core",
  "broqr-discovery",
  "broqr-input",
+ "log",
  "serde",
  "serde_json",
  "tauri",
@@ -285,16 +288,18 @@ dependencies = [
 
 [[package]]
 name = "broqr-discovery"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "broqr-core",
+ "if-addrs",
+ "log",
  "mdns-sd",
  "serde",
 ]
 
 [[package]]
 name = "broqr-input"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "broqr-core",
@@ -2311,6 +2316,7 @@ dependencies = [
  "fastrand",
  "flume",
  "if-addrs",
+ "log",
  "mio",
  "socket-pktinfo",
  "socket2",

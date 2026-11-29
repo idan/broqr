@@ -80,10 +80,21 @@ pub struct PrintOutcome {
 }
 
 fn connect(address: PrinterAddress, options: NetworkOptions) -> Result<TcpStream> {
+    let started = Instant::now();
+    log::debug!(
+        "TCP connect {address}, timeout {:?}",
+        options.connect_timeout
+    );
     let stream = TcpStream::connect_timeout(&address.0, options.connect_timeout)
-        .map_err(|e| Error::Network(format!(
-            "Could not connect to {address}: {e}. Check the printer's IP, power,              Wi-Fi connection, and whether raw TCP printing is enabled."
-        )))?;
+        .map_err(|e| {
+            log::warn!("TCP connect {address} failed after {:?}: kind={:?}, os_error={:?}, error={}",
+                started.elapsed(), e.kind(), e.raw_os_error(), e);
+            Error::Network(format!("Could not connect to {address}: {e}. Check the printer's IP, power, Wi-Fi connection, and whether raw TCP printing is enabled."))
+        })?;
+    log::info!(
+        "TCP connect {address} succeeded after {:?}",
+        started.elapsed()
+    );
     stream.set_write_timeout(Some(options.write_timeout))?;
     stream.set_nodelay(true)?;
     Ok(stream)
@@ -92,6 +103,7 @@ fn connect(address: PrinterAddress, options: NetworkOptions) -> Result<TcpStream
 /// Read one complete status frame even when TCP splits it across packets.
 /// No status query is issued while printing.
 fn read_status(stream: &mut TcpStream, deadline: Instant) -> Result<Option<PrinterStatus>> {
+    log::debug!("Waiting for printer status");
     let mut packet = [0u8; 32];
     let mut filled = 0;
     loop {
@@ -148,6 +160,7 @@ fn preflight(stream: &mut TcpStream, options: NetworkOptions) -> Result<Option<P
             return Ok(Some(status));
         }
     }
+    log::debug!("No raster status reply; raw TCP printing can still work");
     Ok(None)
 }
 
@@ -168,12 +181,21 @@ pub fn print_label(
     label: &PreparedLabel,
     options: NetworkOptions,
 ) -> Result<PrintOutcome> {
+    log::info!(
+        "Print requested: {} x {} dots to {address}",
+        label.layout().width_dots,
+        label.layout().height_dots
+    );
     let bytes = label.raster_bytes();
     let mut stream = connect(address, options)?;
     let verified = preflight(&mut stream, options)?.is_some();
     stream.write_all(&bytes).map_err(|e| Error::Network(format!(
         "The connection failed while sending the label: {e}. A partial job may          have reached the printer. Check it before retrying; BroQR has not retried."
     )))?;
+    log::info!(
+        "Transferred {} bytes to printer; status available={verified}",
+        bytes.len()
+    );
     let wait = if verified {
         options.completion_timeout
     } else {
@@ -187,6 +209,7 @@ pub fn print_label(
         ))
         })?;
         let Some(status) = status else {
+            log::info!("Print transfer finished without completion confirmation");
             return Ok(PrintOutcome {
                 confirmed: false,
                 bytes_sent: bytes.len(),
@@ -195,6 +218,7 @@ pub fn print_label(
         };
         status.check_errors()?;
         if status.status_type == 0x01 {
+            log::info!("Printer confirmed completion");
             return Ok(PrintOutcome {
                 confirmed: true,
                 bytes_sent: bytes.len(),

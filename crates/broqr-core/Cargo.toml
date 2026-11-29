@@ -9,6 +9,8 @@ rust-version.workspace = true
 image.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+log.workspace = true
+time.workspace = true
 
 [dev-dependencies]
 qrcodegen = "1.8"

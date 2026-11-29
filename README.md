@@ -1,6 +1,6 @@
 # BroQR
 
-[![Test, build, and draft release](https://github.com/idan/broqr/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/idan/broqr/actions/workflows/ci.yml)
+[![Test, build, and publish prerelease](https://github.com/idan/broqr/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/idan/broqr/actions/workflows/ci.yml)
 
 A small Tauri + Rust desktop app for printing images directly to a **Brother
 QL-810W over Wi-Fi**, using **62 mm (2.4″) continuous black-on-white tape**.
@@ -155,19 +155,20 @@ One codebase, separate platform builds. [GitHub Actions](https://github.com/idan
 tests the core and frontend on Windows/macOS/Linux, then builds Windows x64
 installers and a **universal macOS DMG** (Intel + Apple Silicon).
 
-Every successful push to `main` creates a **new draft prerelease** with those
-installers attached, after all tests and platform builds pass. Drafts use tags
+Every successful push to `main` publishes a **new prerelease** with those
+installers attached, after all tests and platform builds pass. Releases use tags
 like `main-build-12-abc1234`, tied to the exact commit; the application version
 is not automatically bumped. Notes contain only a link to the build commit and
 linked commit subjects since the previous release, including draft releases.
-The first release lists the full history. Nothing is published automatically.
+The first release lists the full history.
 
-Find your drafts on the [Releases page](https://github.com/idan/broqr/releases)
-while signed in as the owner/collaborator. Installers are also kept as Actions
-artifacts for 30 days. Re-running a workflow updates the same draft; it refuses
-to overwrite a release you have already published. Manual workflow runs on
-`main` can create drafts too. Branch/PR builds do not create releases, and older
-main builds are not automatically canceled.
+Prereleases are publicly available on the [Releases page](https://github.com/idan/broqr/releases),
+without signing in. Each release stays a draft until its installers finish
+uploading, then is published automatically. Installers are also kept as Actions
+artifacts for 30 days. Re-running a workflow can resume an unpublished draft;
+it refuses to overwrite an already-published release. Manual workflow runs on
+`main` can publish prereleases too. Branch/PR builds do not create releases, and
+older main builds are not automatically canceled.
 
 Builds are **unsigned** unless you configure Tauri's signing/notarization
 credentials. Windows SmartScreen and macOS Gatekeeper may warn about unsigned
@@ -235,6 +236,30 @@ follow its normal recovery procedure and inspect it before retrying.
 **Only ordinary black-on-white tape is supported in this version.** The
 black/red DK-22251 roll requires a different raster mode and is not supported.
 The generic media status does not reliably distinguish its color capability.
+
+## Diagnostic log
+
+Open **View → Log** from the native menu, or press **Ctrl/⌘ Shift L**.
+The separate Log window updates while the main window is in use. **Copy** puts
+the session log on the clipboard for sharing; **Clear** clears its entries.
+Closing and reopening the Log window does not discard the session history.
+
+The log includes app/OS version and architecture, local network interfaces,
+mDNS setup and service discovery, hostname resolution, exact TCP error kinds
+and OS error codes, and print-transfer outcomes. On macOS it also reports
+whether the app is running from Applications, a mounted DMG, or App
+Translocation, plus basic code-signature identity information. This does not
+query or change macOS privacy settings.
+
+Logs are **memory-only**, bounded to the most recent 500 entries, and reset when
+the app exits. Startup context remains visible after Clear. Image pixels, image
+filenames, browser URLs, clipboard contents, and HTTP-library logs are excluded.
+Local network addresses and device names are included: **review before sharing**.
+
+For connection troubleshooting: open Log, click Clear, reproduce the failed
+manual connection/discovery, then click Copy. A successful `nc` test from
+Terminal does not guarantee that macOS grants the GUI app equivalent local
+network access; the log helps distinguish socket errors without guessing.
 
 ## Development and tests
 

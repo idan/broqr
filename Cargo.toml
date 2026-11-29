@@ -4,7 +4,7 @@ default-members = ["crates/broqr-core", "crates/broqr-cli", "crates/broqr-input"
 resolver = "2"
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 license = "MIT"
 rust-version = "1.88"
@@ -17,3 +17,5 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+log = { version = "0.4", features = ["std"] }
+time = { version = "0.3", features = ["formatting"] }

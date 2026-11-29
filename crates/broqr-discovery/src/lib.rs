@@ -39,9 +39,17 @@ pub struct Connection {
 struct Daemon(ServiceDaemon);
 impl Daemon {
     fn new() -> Result<Self, String> {
-        ServiceDaemon::new()
-            .map(Self)
-            .map_err(|e| format!("Could not start printer discovery: {e}"))
+        log::debug!("Starting mDNS daemon");
+        let daemon = ServiceDaemon::new().map_err(|e| {
+            log::error!("Could not start mDNS: {e}");
+            format!("Could not start printer discovery: {e}")
+        })?;
+        if let Ok(status) = daemon.status() {
+            if let Ok(status) = status.recv_timeout(Duration::from_millis(250)) {
+                log::debug!("mDNS setup: {status:?}");
+            }
+        }
+        Ok(Self(daemon))
     }
 }
 impl Drop for Daemon {
@@ -163,6 +171,21 @@ fn remember(found: &mut HashMap<String, (bool, DiscoveredPrinter)>, service: &Re
 
 /// Browse only standard printer service types; do not probe every host.
 pub fn discover(wait: Duration) -> Result<Vec<DiscoveredPrinter>, String> {
+    log::info!("Printer discovery started, timeout {wait:?}");
+    match if_addrs::get_if_addrs() {
+        Ok(interfaces) => {
+            for interface in interfaces {
+                log::debug!(
+                    "Interface {}: address={}, index={:?}, status={:?}",
+                    interface.name,
+                    interface.ip(),
+                    interface.index,
+                    interface.oper_status
+                );
+            }
+        }
+        Err(error) => log::warn!("Could not enumerate interfaces: {error}"),
+    }
     let daemon = Daemon::new()?;
     let receivers: Vec<_> = TYPES
         .iter()
@@ -174,8 +197,21 @@ pub fn discover(wait: Duration) -> Result<Vec<DiscoveredPrinter>, String> {
     while Instant::now() < deadline {
         for receiver in &receivers {
             for event in receiver.try_iter().take(128) {
-                if let ServiceEvent::ServiceResolved(service) = event {
-                    remember(&mut found, &service);
+                match event {
+                    ServiceEvent::ServiceFound(ty, name) => {
+                        log::debug!("mDNS service found: {ty}, {name}")
+                    }
+                    ServiceEvent::ServiceResolved(service) => {
+                        log::debug!(
+                            "mDNS service resolved: {}, host={}, port={}, addresses={:?}",
+                            service.fullname,
+                            service.host,
+                            service.port,
+                            service.addresses
+                        );
+                        remember(&mut found, &service);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -186,11 +222,16 @@ pub fn discover(wait: Duration) -> Result<Vec<DiscoveredPrinter>, String> {
     }
     let mut printers: Vec<_> = found.into_values().map(|(_, printer)| printer).collect();
     printers.sort_by(|a, b| (&a.name, &a.address).cmp(&(&b.name, &b.address)));
+    log::info!(
+        "Printer discovery finished: {} matching printer(s)",
+        printers.len()
+    );
     Ok(printers)
 }
 
 fn resolve(hostname: &str, port: u16, wait: Duration) -> Result<Vec<SocketAddr>, String> {
     let hostname = validate_hostname(hostname)?;
+    log::debug!("Resolving printer hostname {hostname}, timeout {wait:?}");
     let daemon = Daemon::new()?;
     let receiver = daemon
         .0
@@ -202,6 +243,7 @@ fn resolve(hostname: &str, port: u16, wait: Duration) -> Result<Vec<SocketAddr>,
         if let HostnameResolutionEvent::AddressesFound(_, addresses) = event {
             let result = endpoints(&addresses, port);
             if !result.is_empty() {
+                log::debug!("Resolved {hostname}: {result:?}");
                 let _ = daemon.0.stop_resolve_hostname(&hostname);
                 return Ok(result);
             }
@@ -211,6 +253,7 @@ fn resolve(hostname: &str, port: u16, wait: Duration) -> Result<Vec<SocketAddr>,
         }
     }
     let _ = daemon.0.stop_resolve_hostname(&hostname);
+    log::warn!("No addresses resolved for {hostname}");
     Ok(Vec::new())
 }
 
@@ -224,13 +267,20 @@ pub fn test_connection(address: &str, hostname: Option<&str>) -> Result<Connecti
     let original = parsed.socket_addr();
     let mut candidates = if let Some(hostname) = hostname.filter(|host| !host.is_empty()) {
         validate_hostname(hostname)?;
-        resolve(hostname, original.port(), Duration::from_millis(1200)).unwrap_or_default()
+        match resolve(hostname, original.port(), Duration::from_millis(1200)) {
+            Ok(addresses) => addresses,
+            Err(error) => {
+                log::warn!("Hostname resolution failed: {error}; falling back to last IP");
+                Vec::new()
+            }
+        }
     } else {
         Vec::new()
     };
     if !candidates.contains(&original) {
         candidates.push(original);
     }
+    let mut last_error = None;
     for candidate in candidates.into_iter().take(4) {
         let Ok(address) = candidate.to_string().parse::<PrinterAddress>() else {
             continue;
@@ -239,13 +289,16 @@ pub fn test_connection(address: &str, hostname: Option<&str>) -> Result<Connecti
             connect_timeout: Duration::from_secs(2),
             ..NetworkOptions::default()
         };
-        if check_printer(address, options).is_ok() {
-            return Ok(Connection {
-                address: display_address(candidate),
-            });
+        match check_printer(address, options) {
+            Ok(_) => {
+                return Ok(Connection {
+                    address: display_address(candidate),
+                })
+            }
+            Err(error) => last_error = Some(error.to_string()),
         }
     }
-    Err("Printer unavailable".into())
+    Err(last_error.unwrap_or_else(|| "Printer unavailable".into()))
 }
 
 #[cfg(test)]
@@ -327,6 +380,17 @@ mod tests {
         });
         assert_eq!(test_connection(&address, None).unwrap().address, address);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn failed_connection_retains_the_socket_error_for_diagnostics() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        let error = test_connection(&address, None).unwrap_err();
+        assert!(error.contains("Could not connect to"));
+        assert!(error.contains(&address));
+        assert_ne!(error, "Printer unavailable");
     }
 
     #[test]

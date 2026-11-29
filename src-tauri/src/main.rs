@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod log_window;
+
 use std::{
     path::PathBuf,
     sync::{
@@ -9,6 +11,7 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
+use broqr_core::diagnostics::{SessionLog, SessionLogger};
 use broqr_core::{
     prepare_bytes, prepare_file, prepare_rgba, print_label, LabelLayout, NetworkOptions,
     PreparedLabel, PrintOutcome, PrinterAddress, MAX_INPUT_BYTES,
@@ -62,6 +65,7 @@ fn settings_path(app: &AppHandle) -> CommandResult<PathBuf> {
 
 #[tauri::command]
 fn load_settings(app: AppHandle) -> CommandResult<Settings> {
+    log::debug!("Reading saved printer configuration");
     let path = settings_path(&app)?;
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
@@ -89,7 +93,13 @@ fn save_settings(app: AppHandle, mut settings: Settings) -> CommandResult<()> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let bytes = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, bytes).map_err(|e| format!("Could not save settings: {e}"))
+    std::fs::write(path, bytes).map_err(|e| format!("Could not save settings: {e}"))?;
+    log::info!(
+        "Printer configuration saved: address={}, hostname={}",
+        settings.printer_address,
+        settings.printer_hostname
+    );
+    Ok(())
 }
 
 fn ensure_not_printing(state: &AppState) -> CommandResult<()> {
@@ -106,6 +116,13 @@ fn cache_label(
     label: PreparedLabel,
 ) -> CommandResult<LabelPreview> {
     let layout = label.layout().clone();
+    log::debug!(
+        "Image #{id} prepared: {} x {} source pixels, {} x {} print dots",
+        layout.source_width,
+        layout.source_height,
+        layout.width_dots,
+        layout.height_dots
+    );
     let png = label.preview_png().map_err(|e| e.to_string())?;
     let response = LabelPreview {
         id,
@@ -124,6 +141,7 @@ fn cache_label(
 #[tauri::command]
 async fn load_image(state: State<'_, Arc<AppState>>, path: String) -> CommandResult<LabelPreview> {
     ensure_not_printing(&state)?;
+    log::debug!("Loading an image file (filename not logged)");
     let state = Arc::clone(state.inner());
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     tauri::async_runtime::spawn_blocking(move || {
@@ -145,6 +163,7 @@ async fn load_image_bytes(
     request: Request<'_>,
 ) -> CommandResult<LabelPreview> {
     ensure_not_printing(&state)?;
+    log::debug!("Loading dropped image bytes (contents not logged)");
     let bytes = match request.body() {
         InvokeBody::Raw(bytes) if bytes.len() as u64 <= MAX_INPUT_BYTES => bytes.clone(),
         InvokeBody::Raw(_) => return Err("The image is too large. The limit is 32 MiB.".into()),
@@ -166,6 +185,7 @@ async fn load_browser_image(
     source: String,
 ) -> CommandResult<LabelPreview> {
     ensure_not_printing(&state)?;
+    log::debug!("Loading browser image (URL not logged)");
     let state = Arc::clone(state.inner());
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     tauri::async_runtime::spawn_blocking(move || {
@@ -179,6 +199,7 @@ async fn load_browser_image(
 #[tauri::command]
 async fn paste_image(state: State<'_, Arc<AppState>>) -> CommandResult<LabelPreview> {
     ensure_not_printing(&state)?;
+    log::debug!("Loading clipboard image (contents not logged)");
     let state = Arc::clone(state.inner());
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     tauri::async_runtime::spawn_blocking(move || {
@@ -205,8 +226,29 @@ async fn test_printer(
     hostname: Option<String>,
 ) -> CommandResult<broqr_discovery::Connection> {
     ensure_not_printing(&state)?;
+    address.parse::<PrinterAddress>().map_err(|error| {
+        log::warn!("Invalid printer address supplied");
+        error.to_string()
+    })?;
+    if let Some(host) = hostname.as_deref().filter(|h| !h.is_empty()) {
+        broqr_discovery::validate_hostname(host)?;
+    }
+    log::info!("Connection check requested: address={address}, hostname={hostname:?}");
     tauri::async_runtime::spawn_blocking(move || {
-        broqr_discovery::test_connection(&address, hostname.as_deref())
+        let started = std::time::Instant::now();
+        let result = broqr_discovery::test_connection(&address, hostname.as_deref());
+        match &result {
+            Ok(connection) => log::info!(
+                "Connection check succeeded: {} ({:?})",
+                connection.address,
+                started.elapsed()
+            ),
+            Err(error) => log::warn!(
+                "Connection check failed after {:?}: {error}",
+                started.elapsed()
+            ),
+        }
+        result
     })
     .await
     .map_err(|e| e.to_string())?
@@ -258,16 +300,31 @@ async fn print_image(
     let guard = PrintGuard(state);
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        print_label(address, &loaded.label, NetworkOptions::default()).map_err(|e| e.to_string())
+        let result = print_label(address, &loaded.label, NetworkOptions::default())
+            .map_err(|e| e.to_string());
+        if let Err(error) = &result {
+            log::error!("Printing failed: {error}");
+        }
+        result
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 fn main() {
+    let logs = Arc::new(SessionLog::default());
+    log::set_boxed_logger(Box::new(SessionLogger(logs.clone())))
+        .expect("Could not initialize diagnostics");
+    log::set_max_level(log::LevelFilter::Debug);
+    let setup_logs = logs.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(AppState::default()))
+        .manage(logs)
+        .setup(move |app| {
+            log_window::setup(app.handle(), &setup_logs)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             load_settings,
             save_settings,
@@ -277,7 +334,10 @@ fn main() {
             paste_image,
             test_printer,
             discover_printers,
-            print_image
+            print_image,
+            log_window::get_logs,
+            log_window::clear_logs,
+            log_window::copy_logs
         ])
         .run(tauri::generate_context!())
         .expect("Could not start BroQR");

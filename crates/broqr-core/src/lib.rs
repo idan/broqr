@@ -4,6 +4,7 @@
 //! printable width; landscape images rotate clockwise to keep the long edge
 //! along the roll. Preview and printer commands use the same binary pixels.
 
+pub mod diagnostics;
 mod label;
 mod network;
 mod raster;
