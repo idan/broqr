@@ -170,10 +170,17 @@ it refuses to overwrite an already-published release. Manual workflow runs on
 `main` can publish prereleases too. Branch/PR builds do not create releases, and
 older main builds are not automatically canceled.
 
-Builds are **unsigned** unless you configure Tauri's signing/notarization
-credentials. Windows SmartScreen and macOS Gatekeeper may warn about unsigned
-builds. For your own Mac, running from source is the simplest initial test; for
-distribution, sign and notarize normally rather than disabling security settings.
+Windows builds remain **unsigned** unless signing credentials are configured.
+Mac app bundles are **ad-hoc signed** with their bundle identifier
+`com.broqr.desktop`; CI verifies the bundle and executable signatures and the
+local-network declarations. This replaces the linker-only executable signature
+and avoids a different executable signing identifier. It does not provide a
+trusted publisher identity or notarization: Windows SmartScreen and macOS
+Gatekeeper may still warn. Ad-hoc signing can still have unreliable macOS local
+network permission identity. For reliable public distribution, configure Apple
+Developer ID signing/notarization and Windows signing rather than disabling
+security settings. `APPLE_SIGNING_IDENTITY` can override the default ad-hoc
+identity when real signing credentials are configured.
 
 Linux desktop builds are also possible, but require Tauri's native packages,
 typically `libwebkit2gtk-4.1-dev build-essential libssl-dev librsvg2-dev

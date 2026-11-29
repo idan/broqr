@@ -66,6 +66,30 @@ jobs:
       - run: npm ci
       - name: Build installers
         run: npm run desktop:build -- ${{ matrix.build-args }} -- --locked
+      - name: Verify macOS bundle identity and local-network declarations
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="target/universal-apple-darwin/release/bundle/macos/BroQR.app"
+          test -d "$app"
+          plist="$app/Contents/Info.plist"
+          expected="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          test "$expected" = "com.broqr.desktop"
+          for target in "$app" "$app/Contents/MacOS/$executable"; do
+            codesign --verify --strict "$target"
+            identity="$(codesign -dv --verbose=2 "$target" 2>&1 | sed -n 's/^Identifier=//p')"
+            if [ "$identity" != "$expected" ]; then
+              echo "Code-signing identity mismatch: $identity != $expected" >&2
+              exit 1
+            fi
+          done
+          /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$plist"
+          for service in _pdl-datastream._tcp _printer._tcp _ipp._tcp; do
+            /usr/libexec/PlistBuddy -c 'Print :NSBonjourServices' "$plist" | grep -Fq "$service"
+          done
+          echo "Verified macOS bundle and executable identity: $expected"
       - name: Collect installers
         shell: bash
         run: |

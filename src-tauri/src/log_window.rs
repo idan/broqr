@@ -85,6 +85,19 @@ pub fn setup(app: &AppHandle, logs: &SessionLog) -> tauri::Result<()> {
                 } else {
                     format!("Code signature: {}", signing.join("; "))
                 });
+                if let Some(identifier) = signing
+                    .iter()
+                    .find_map(|line| line.strip_prefix("Identifier="))
+                {
+                    let matches = identifier == app.config().identifier;
+                    context.push(format!("Code-signing identifier matches bundle: {matches}"));
+                    if !matches {
+                        log::warn!("macOS executable signing identifier {identifier} differs from bundle identifier {}", app.config().identifier);
+                    }
+                }
+                if signing.iter().any(|line| line == "Signature=adhoc") {
+                    context.push("Ad-hoc signing: not Developer ID/notarized; macOS local-network permission identity may be unreliable.".into());
+                }
             }
         }
     }

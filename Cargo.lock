@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "broqr-cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "broqr-core",
  "clap",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "broqr-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "image",
  "log",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "broqr-desktop"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "broqr-discovery"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "broqr-core",
  "if-addrs",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "broqr-input"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "broqr-core",
