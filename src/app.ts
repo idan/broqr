@@ -40,6 +40,9 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
           <button id="clear-button" class="clear-button" type="button" hidden>Clear</button>
         </div>
         <div id="drop-overlay" class="drop-overlay" aria-hidden="true" hidden></div>
+        <div id="printing-overlay" class="printing-overlay" role="progressbar" aria-label="Sending label to printer" hidden>
+          <span class="print-scanline" aria-hidden="true"></span>
+        </div>
       </div>
     </main>
   `;
@@ -120,6 +123,18 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
     }));
   }
 
+  function updateScanBounds() {
+    if (disposed || operation !== "Sending…" || !label) return;
+    const zone = el("drop-zone");
+    const image = el<HTMLImageElement>("label-preview").getBoundingClientRect();
+    const bounds = zone.getBoundingClientRect();
+    const overlay = el("printing-overlay");
+    overlay.style.left = `${image.left - bounds.left - zone.clientLeft}px`;
+    overlay.style.top = `${image.top - bounds.top - zone.clientTop}px`;
+    overlay.style.width = `${image.width}px`;
+    overlay.style.height = `${image.height}px`;
+  }
+
   function render() {
     if (disposed) return;
     const connection = phase === "connected" && active
@@ -135,6 +150,10 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
     el("config-screen").hidden = !configuration;
     el("drop-zone").hidden = configuration;
     el("drop-zone").setAttribute("aria-disabled", String(!enabled()));
+    const printing = operation === "Sending…";
+    el("drop-zone").setAttribute("aria-busy", String(printing));
+    el("drop-zone").classList.toggle("printing", printing);
+    el("printing-overlay").hidden = !printing || !label;
     chooseButton.disabled = !enabled();
     printButton.disabled = !enabled() || !label;
     printButton.hidden = !label;
@@ -155,6 +174,7 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
     if (label && image.getAttribute("src") !== label.previewUrl) image.src = label.previewUrl;
     if (!label) image.removeAttribute("src");
     el("drop-zone").classList.toggle("has-image", !!label);
+    updateScanBounds();
     if (!enabled()) setDropActive(false);
     renderPrinters();
   }
@@ -257,11 +277,17 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
     if (path) accept(await backend.loadImage(path));
   });
   const paste = () => perform("Loading…", async () => accept(await backend.pasteImage()));
-  const print = () => !label ? Promise.resolve() : perform("Sending…", async () => {
-    if (!label || !active) return;
-    await backend.printImage(label.id, active.address);
-    showNotice("Sent to printer", true);
-  });
+  const print = async () => {
+    if (!label) return;
+    await perform("Sending…", async () => {
+      if (!label || !active) return;
+      await backend.printImage(label.id, active.address);
+      if (disposed) return;
+      label = null;
+      showNotice("Sent to printer", true);
+    });
+    if (!disposed && !label && enabled()) chooseButton.focus();
+  };
   const receiveDrop = (transfer: DataTransfer | null) => perform("Loading…", async () => {
     const source = captureDrop(transfer);
     if (source.kind === "file") {
@@ -299,6 +325,8 @@ export function createApp(root: HTMLElement, backend: Backend, desktop: boolean)
   listen(input, "keydown", (event) => {
     if ((event as KeyboardEvent).key === "Enter") event.preventDefault();
   });
+  listen(el("label-preview"), "load", updateScanBounds);
+  listen(window, "resize", updateScanBounds);
   listen(chooseButton, "click", () => { void choose(); });
   listen(printButton, "click", () => { void print(); });
   listen(clearButton, "click", () => {

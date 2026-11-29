@@ -266,9 +266,9 @@ describe("minimal desktop UI", () => {
     button("choose-target").click(); await flush();
     button("print-button").click(); await flush();
     expect(backend.printImage).toHaveBeenCalledExactlyOnceWith(99, "192.168.1.50");
-    expect(button("clear-button").hidden).toBe(false);
-    button("clear-button").click();
-    expect(status()).toBe("192.168.1.50 · Connected");
+    expect(button("clear-button").hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>("#empty-state")!.hidden).toBe(false);
+    expect(status()).toBe("Sent to printer");
   });
 
   it("disables Clear during image loading and printing", async () => {
@@ -285,7 +285,7 @@ describe("minimal desktop UI", () => {
     expect(button("clear-button").disabled).toBe(true);
     button("clear-button").click();
     job.resolve({ confirmed: false, bytesSent: 123, message: "Sent" }); await flush();
-    expect(root.querySelector<HTMLElement>("#empty-state")!.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>("#empty-state")!.hidden).toBe(false);
     expect(backend.printImage).toHaveBeenCalledExactlyOnceWith(99, "192.168.1.50");
   });
 
@@ -304,12 +304,72 @@ describe("minimal desktop UI", () => {
     job.resolve({ confirmed: false, bytesSent: 1, message: "Sent" }); await flush();
   });
 
+  it("blocks preview clicks, keyboard shortcuts, paste, Clear, and drops for the entire print", async () => {
+    await app.receivePaths(["qr.png"]);
+    const job = deferred<{ confirmed: boolean; bytesSent: number; message: string }>();
+    vi.mocked(backend.printImage).mockReturnValue(job.promise);
+    vi.mocked(backend.loadImage).mockClear();
+    button("print-button").click();
+    const zone = root.querySelector("#drop-zone")!;
+    expect(zone.getAttribute("aria-disabled")).toBe("true");
+    expect(zone.getAttribute("aria-busy")).toBe("true");
+    expect(zone.classList.contains("printing")).toBe(true);
+    const overlay = root.querySelector<HTMLElement>("#printing-overlay")!;
+    expect(overlay.hidden).toBe(false);
+    expect(overlay.getAttribute("role")).toBe("progressbar");
+    expect(overlay.hasAttribute("aria-valuenow")).toBe(false);
+    expect(button("choose-target").disabled).toBe(true);
+    expect(button("clear-button").disabled).toBe(true);
+    expect(button("print-button").disabled).toBe(true);
+    button("choose-target").click(); button("clear-button").click();
+    for (const key of ["o", "v", "Enter"]) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true }));
+    }
+    document.dispatchEvent(new Event("paste", { bubbles: true, cancelable: true }));
+    drop({ "text/uri-list": "https://example.test/qr.png" });
+    await app.receivePaths(["replacement.png"]); await flush();
+    expect(backend.chooseImage).not.toHaveBeenCalled();
+    expect(backend.loadImage).not.toHaveBeenCalled();
+    expect(backend.pasteImage).not.toHaveBeenCalled();
+    expect(backend.loadBrowserImage).not.toHaveBeenCalled();
+    expect(backend.printImage).toHaveBeenCalledTimes(1);
+    job.resolve({ confirmed: false, bytesSent: 123, message: "Sent" }); await flush();
+    expect(zone.getAttribute("aria-busy")).toBe("false");
+    expect(zone.classList.contains("printing")).toBe(false);
+    expect(overlay.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>("#empty-state")!.hidden).toBe(false);
+    expect(root.querySelector("img")!.hasAttribute("src")).toBe(false);
+    expect(button("print-button").hidden).toBe(true);
+    expect(button("clear-button").hidden).toBe(true);
+    expect(button("choose-target").disabled).toBe(false);
+    expect(document.activeElement).toBe(button("choose-target"));
+  });
+
+  it("returns to empty after confirmed completion too, and can accept the next label", async () => {
+    vi.mocked(backend.printImage).mockResolvedValue({ confirmed: true, bytesSent: 123, message: "Printed" });
+    await app.receivePaths(["first.png"]);
+    button("print-button").click(); await flush();
+    expect(root.querySelector<HTMLElement>("#empty-state")!.hidden).toBe(false);
+    vi.mocked(backend.loadImage).mockResolvedValue({ ...preview, id: 99 });
+    await app.receivePaths(["second.png"]);
+    button("print-button").click(); await flush();
+    expect(vi.mocked(backend.printImage).mock.calls).toEqual([
+      [42, "192.168.1.50"], [99, "192.168.1.50"],
+    ]);
+  });
+
   it("shows print errors without retrying", async () => {
     await app.receivePaths(["qr.png"]);
     vi.mocked(backend.printImage).mockRejectedValue("Printer: cover is open.");
     button("print-button").click(); await flush();
     expect(status()).toContain("cover is open");
     expect(backend.printImage).toHaveBeenCalledTimes(1);
+    expect(root.querySelector<HTMLElement>("#empty-state")!.hidden).toBe(true);
+    expect(root.querySelector("img")!.getAttribute("src")).toBe(preview.previewUrl);
+    expect(root.querySelector<HTMLElement>("#printing-overlay")!.hidden).toBe(true);
+    expect(root.querySelector("#drop-zone")!.getAttribute("aria-busy")).toBe("false");
+    expect(button("print-button").disabled).toBe(false);
+    expect(button("clear-button").disabled).toBe(false);
   });
 
   it("accepts browser image drops without navigating or automatically printing", async () => {

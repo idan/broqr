@@ -69,7 +69,10 @@ In the app:
    in that area to choose a file. It is disabled while no printer is connected.
 4. Check the preview and deliberately click **Print**. Loading never prints.
    **Clear**, next to Print, returns to the empty drop target without changing
-   the selected printer.
+   the selected printer. While sending, all preview interactions are disabled
+   and a scanline moves down the image as an indeterminate busy indicator
+   (not a measured print percentage). Successful transmission clears the image
+   automatically; errors keep it available for inspection and a deliberate retry.
 
 There are no section headers, dimensions, extra action buttons, or footers.
 The window opens at 480 × 520 and can be resized. Saved printers are checked
